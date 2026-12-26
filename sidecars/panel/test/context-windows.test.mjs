@@ -2506,4 +2506,113 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     globalThis.window = origWindow;
     setI18nLanguage('zh-CN');
   }
+
+  // 5. Subsequent unbound compressed uploads refresh existing running target AND pair across parallel tasks
+  let tNow = Date.now() - 20_000;
+  const multiTracker = createCloudCodeUploadTracker({
+    sampleIntervalMs: 0,
+    maxRecent: 10,
+    nowFn: () => tNow,
+  });
+  const cidA = 'aaaaaaaa-1111-4222-8333-444444444444';
+  const cidB = 'bbbbbbbb-1111-4222-8333-444444444444';
+  const uA1 = multiTracker.startUpload({ contentLength: 1_000_000, headers: { 'content-encoding': 'gzip' } });
+  tNow += 500;
+  uA1.onUpstreamResponseHeaders(200);
+  uA1.onFirstResponseChunk();
+  const runA = [
+    {
+      cascadeId: cidA,
+      isCurrentSelected: true,
+      isMainRunning: true,
+      lastModifiedMs: tNow,
+      mainActivity: toolAct,
+      subagents: [],
+    },
+  ];
+  applyActiveUploadsToRunningViews(runA, multiTracker.getHistory(), null);
+  assert.equal(runA[0].latestUpload.totalBytes, 1_000_000, 'Turn 1 unbound upload binds to running task A');
+
+  // Turn 2 on task A completes quickly (unbound, strictly newer) -> must replace Turn 1's stale 1MB value!
+  tNow += 4000;
+  const uA2 = multiTracker.startUpload({ contentLength: 3_200_000, headers: { 'content-encoding': 'gzip' } });
+  tNow += 600;
+  uA2.onUpstreamResponseHeaders(200);
+  uA2.onFirstResponseChunk();
+  runA[0].lastModifiedMs = tNow;
+  applyActiveUploadsToRunningViews(runA, multiTracker.getHistory(), null);
+  assert.equal(runA[0].latestUpload.totalBytes, 3_200_000, 'Turn 2 newer unbound upload refreshes running task A instead of freezing on Turn 1');
+
+  // Two parallel running tasks with two fresh unbound completed uploads both receive their badges in one pass
+  tNow += 3000;
+  const uPar1 = multiTracker.startUpload({ contentLength: 1_500_000, headers: { 'content-encoding': 'gzip' } });
+  tNow += 200;
+  uPar1.onUpstreamResponseHeaders(200);
+  uPar1.onFirstResponseChunk();
+  tNow += 400;
+  const uPar2 = multiTracker.startUpload({ contentLength: 2_800_000, headers: { 'content-encoding': 'gzip' } });
+  tNow += 200;
+  uPar2.onUpstreamResponseHeaders(200);
+  uPar2.onFirstResponseChunk();
+  const runPair = [
+    {
+      cascadeId: cidA,
+      isCurrentSelected: true,
+      isMainRunning: true,
+      lastModifiedMs: tNow - 600,
+      mainActivity: toolAct,
+      subagents: [],
+    },
+    {
+      cascadeId: cidB,
+      isCurrentSelected: false,
+      isMainRunning: true,
+      lastModifiedMs: tNow,
+      mainActivity: toolAct,
+      subagents: [],
+    },
+  ];
+  applyActiveUploadsToRunningViews(runPair, multiTracker.getHistory(), null);
+  assert.equal(runPair[0].latestUpload.totalBytes, 1_500_000, 'first parallel task refreshed with its matching upload');
+  assert.equal(runPair[1].latestUpload.totalBytes, 2_800_000, 'second parallel task bound in the same poll pass');
+
+  // Unbound upload consumed by a running task must not leak onto an unrelated idle activeConversation,
+  // and a stale running task without upload history must not steal a closer active task's Turn 3 upload
+  tNow += 3000;
+  const cidIdle = 'cccccccc-1111-4222-8333-444444444444';
+  const cidStale = 'dddddddd-1111-4222-8333-444444444444';
+  const uA3 = multiTracker.startUpload({ contentLength: 4_100_000, headers: { 'content-encoding': 'gzip' } });
+  tNow += 300;
+  uA3.onUpstreamResponseHeaders(200);
+  uA3.onFirstResponseChunk();
+  const runWithStale = [
+    {
+      cascadeId: cidA,
+      isCurrentSelected: false,
+      isMainRunning: true,
+      lastModifiedMs: tNow,
+      mainActivity: toolAct,
+      subagents: [],
+    },
+    {
+      cascadeId: cidStale,
+      isCurrentSelected: false,
+      isMainRunning: true,
+      lastModifiedMs: tNow - 45_000,
+      mainActivity: toolAct,
+      subagents: [],
+    },
+  ];
+  const idleActive = deepFreeze({
+    cascadeId: cidIdle,
+    isRunning: false,
+    lastModifiedMs: tNow - 5000,
+    recentSteps: [],
+    agents: [],
+  });
+  const idleAfter = applyActiveUploadsToRunningViews(runWithStale, multiTracker.getHistory(), idleActive);
+  assert.equal(runWithStale[0].latestUpload.totalBytes, 4_100_000, 'closer active task gets Turn 3 upload instead of stale task stealing it');
+  assert.equal(runWithStale[1].latestUpload, undefined, 'stale background task does not steal closer active task upload');
+  assert.equal(idleAfter.latestUpload, undefined, 'consumed unbound upload does not leak to unrelated idle activeConversation');
+  multiTracker.clear();
 });

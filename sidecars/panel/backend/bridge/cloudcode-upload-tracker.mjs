@@ -854,10 +854,13 @@ export function applyActiveUploadsToRunningViews(
         setLatestUpload: (uView) => {
           if (!uView) return;
           conv.latestUpload = uView;
+          target.currentUpload = uView;
           if (cidLower) latestUploadByCidLower.set(cidLower, uView);
         },
         matched: false,
         hasUpload: false,
+        hasActiveUpload: false,
+        currentUpload: null,
       };
       targets.push(target);
       if (cidLower) targetsByLower.set(cidLower, target);
@@ -878,10 +881,13 @@ export function applyActiveUploadsToRunningViews(
         setLatestUpload: (uView) => {
           if (!uView) return;
           sub.latestUpload = uView;
+          target.currentUpload = uView;
           if (subLower) latestUploadByCidLower.set(subLower, uView);
         },
         matched: false,
         hasUpload: false,
+        hasActiveUpload: false,
+        currentUpload: null,
       };
       targets.push(target);
       if (subLower) targetsByLower.set(subLower, target);
@@ -914,6 +920,7 @@ export function applyActiveUploadsToRunningViews(
       if (uView) {
         exact.setLatestUpload(uView);
         exact.hasUpload = true;
+        exact.hasActiveUpload = true;
       }
       if (!exact.matched && ccUploadCanOverlayActivity(exact.getAct())) {
         exact.matched = true;
@@ -948,6 +955,31 @@ export function applyActiveUploadsToRunningViews(
       if (uView) {
         target.setLatestUpload(uView);
         target.hasUpload = true;
+        target.hasActiveUpload = true;
+      }
+    }
+    // Any remaining unbound active upload (when running targets are in tool/responding phase)
+    // still updates latestUpload + binds cascadeId without overwriting liveActivity
+    if (pairCount < remainingUploads.length) {
+      const fallbackActiveTargets = targets
+        .filter((t) => !t.hasActiveUpload)
+        .sort((a, b) => {
+          if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+          return b.lastModifiedMs - a.lastModifiedMs;
+        });
+      const extraPairs = Math.min(remainingUploads.length - pairCount, fallbackActiveTargets.length);
+      for (let i = 0; i < extraPairs; i += 1) {
+        const target = fallbackActiveTargets[i];
+        const up = remainingUploads[pairCount + i];
+        if (target.cidLower && up?.id) {
+          bindCascadeId?.(up.id, target.cidLower);
+        }
+        const uView = toLatestUploadView(up, nowMs);
+        if (uView) {
+          target.setLatestUpload(uView);
+          target.hasUpload = true;
+          target.hasActiveUpload = true;
+        }
       }
     }
   }
@@ -962,8 +994,9 @@ export function applyActiveUploadsToRunningViews(
     }
   }
 
-  // Bind newest fresh unbound completed upload (e.g. compressed request without header UUID)
-  // to the top unmatched running target so fast uploads survive across polls
+  // Bind fresh unbound completed uploads (e.g. compressed requests without header UUID)
+  // across ALL eligible running targets AND refresh existing targets when a strictly newer
+  // unbound upload arrives on subsequent turns/steps.
   const unboundFreshRecent = [];
   for (let i = recentUploads.length - 1; i >= 0; i -= 1) {
     const rec = recentUploads[i];
@@ -973,23 +1006,53 @@ export function applyActiveUploadsToRunningViews(
       unboundFreshRecent.push(rec);
     }
   }
+  const consumedUnboundIds = new Set();
   if (unboundFreshRecent.length > 0 && targets.length > 0) {
-    const unmatchedTargets = targets
-      .filter((t) => !t.hasUpload)
-      .sort((a, b) => {
+    const boundTargetsThisPass = new Set();
+    for (let uIdx = 0; uIdx < unboundFreshRecent.length; uIdx += 1) {
+      const rec = unboundFreshRecent[uIdx];
+      const uStart = Number(rec.startedAtMs || 0);
+      const uDone = Number(rec.completedAtMs || uStart);
+      const candidates = targets.filter((t) => {
+        if (t.hasActiveUpload || boundTargetsThisPass.has(t)) return false;
+        const prevStart = Number(t.currentUpload?.startedAtMs || 0);
+        if (t.currentUpload && !(uStart > prevStart)) return false;
+        const refTs = Math.max(Number(t.getAct?.()?.startedAtMs || 0), t.lastModifiedMs);
+        if (refTs > 0) {
+          const dist = Math.min(Math.abs(uStart - refTs), Math.abs(uDone - refTs));
+          if (dist > CC_UPLOAD_STEP_MAX_SPAN_MS) return false;
+        }
+        return true;
+      });
+      if (candidates.length === 0) continue;
+      candidates.sort((a, b) => {
+        const aRef = Math.max(Number(a.getAct?.()?.startedAtMs || 0), a.lastModifiedMs);
+        const bRef = Math.max(Number(b.getAct?.()?.startedAtMs || 0), b.lastModifiedMs);
+        const aDist =
+          aRef > 0
+            ? Math.min(Math.abs(uStart - aRef), Math.abs(uDone - aRef))
+            : Number.MAX_SAFE_INTEGER;
+        const bDist =
+          bRef > 0
+            ? Math.min(Math.abs(uStart - bRef), Math.abs(uDone - bRef))
+            : Number.MAX_SAFE_INTEGER;
+        if (Math.abs(aDist - bDist) > 3000) return aDist - bDist;
+        const aMissing = a.currentUpload ? 1 : 0;
+        const bMissing = b.currentUpload ? 1 : 0;
+        if (aMissing !== bMissing) return aMissing - bMissing;
         if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
         return b.lastModifiedMs - a.lastModifiedMs;
       });
-    if (unmatchedTargets.length > 0) {
-      const topTarget = unmatchedTargets[0];
-      const newestUnbound = unboundFreshRecent[0];
-      const uView = toLatestUploadView(newestUnbound, nowMs);
+      const chosen = candidates[0];
+      const uView = toLatestUploadView(rec, nowMs);
       if (uView) {
-        if (topTarget.cidLower && newestUnbound.id) {
-          bindCascadeId?.(newestUnbound.id, topTarget.cidLower);
+        if (chosen.cidLower && rec.id) {
+          bindCascadeId?.(rec.id, chosen.cidLower);
+          consumedUnboundIds.add(rec.id);
         }
-        topTarget.setLatestUpload(uView);
-        topTarget.hasUpload = true;
+        chosen.setLatestUpload(uView);
+        chosen.hasUpload = true;
+        boundTargetsThisPass.add(chosen);
       }
     }
   }
@@ -1002,18 +1065,29 @@ export function applyActiveUploadsToRunningViews(
   const matchedStepsMap = correlateUploadsToSteps(activeConversation, allStepUploadCandidates);
 
   // Fallback idle latestUpload for activeConversation ONLY if timestamp aligns with this conversation
+  // (also upgrades an older bound upload when a strictly newer unbound upload aligns with the newest step)
   let fallbackActiveUpload = null;
   const activeCidLower = String(activeConversation?.cascadeId || '').trim().toLowerCase();
-  if (activeConversation && !latestUploadByCidLower.get(activeCidLower) && unboundFreshRecent.length > 0) {
-    const cand = unboundFreshRecent[0];
-    const newestStepTs = Number(activeConversation.recentSteps?.[0]?.createdAtMs || 0);
-    const convModTs = Number(activeConversation.lastModifiedMs || 0);
-    const refTs = Math.max(newestStepTs, convModTs);
-    if (
-      activeConversation.isRunning ||
-      (refTs > 0 && Math.abs(Number(cand.startedAtMs || 0) - refTs) <= 180_000)
-    ) {
-      fallbackActiveUpload = toLatestUploadView(cand, nowMs);
+  const existingActiveUpload = activeCidLower ? latestUploadByCidLower.get(activeCidLower) : null;
+  const unconsumedUnbound = unboundFreshRecent.find((r) => !consumedUnboundIds.has(r.id));
+  if (activeConversation && unconsumedUnbound) {
+    const cand = unconsumedUnbound;
+    const candStart = Number(cand.startedAtMs || 0);
+    const existingStart = Number(existingActiveUpload?.startedAtMs || 0);
+    if (!existingActiveUpload || (existingActiveUpload.phase === 'done' && candStart > existingStart)) {
+      const newestStepTs = Number(activeConversation.recentSteps?.[0]?.createdAtMs || 0);
+      const convModTs = Number(activeConversation.lastModifiedMs || 0);
+      const refTs = Math.max(newestStepTs, convModTs);
+      if (
+        activeConversation.isRunning ||
+        (refTs > 0 && Math.abs(candStart - refTs) <= 180_000)
+      ) {
+        fallbackActiveUpload = toLatestUploadView(cand, nowMs);
+        if (fallbackActiveUpload && activeCidLower && cand.id) {
+          bindCascadeId?.(cand.id, activeCidLower);
+          latestUploadByCidLower.set(activeCidLower, fallbackActiveUpload);
+        }
+      }
     }
   }
 
