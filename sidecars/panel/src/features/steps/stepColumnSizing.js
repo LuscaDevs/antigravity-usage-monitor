@@ -11,7 +11,7 @@ import { formatMetric, formatTokens, formatUsd, getEffectiveTokenUnitSig } from 
 import { getEffectiveLocale } from '../../i18n/index.js';
 import { resolveModelDisplayInfo } from '../../domain/modelPresentation.js';
 import { STEP_COLUMN_REGISTRY, isCompactionStepItem } from '../../registries/stepColumnRegistry.js';
-import { formatAgentBadgeText, formatLiveUploadBytes, getAgentBadgeClass } from '../../domain/agentPresentation.js';
+import { formatAgentBadgeText, formatStepUploadCellText, getAgentBadgeClass } from '../../domain/agentPresentation.js';
 import { buildModelDisplaySettingsSig, parseStepTokenComboSegments } from '../../../shared/settings-normalization.mjs';
 
 function estProportionalTextWidth(text) {
@@ -286,7 +286,8 @@ function selectColumnProbes(tableSteps, wantedSet, cellCtx) {
     if (needUploadBytes) {
       const bytes = Number(st.uploadBytes || 0);
       if (Number.isFinite(bytes) && bytes > 0) {
-        const score = estProportionalTextWidth(formatLiveUploadBytes(bytes)) * 1e6 + bytes;
+        const text = formatStepUploadCellText(bytes, st.uploadSpeedBps);
+        const score = estProportionalTextWidth(text) * 1e6 + bytes;
         if (score > maxUploadScore) {
           maxUploadScore = score;
           bestUploadObj = st;

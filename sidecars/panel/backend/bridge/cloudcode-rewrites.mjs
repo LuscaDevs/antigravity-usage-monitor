@@ -615,6 +615,48 @@ export function decompressCcProxyBody(zlib, buf, encoding) {
   return buf;
 }
 
+export function shouldReassertCloudCodeProxyLease({
+  lsSwitched = false,
+  hasServer = false,
+  lastSetUrlAtMs = 0,
+  lastProxyTrafficAtMs = 0,
+  lastProxyGenerateAtMs = 0,
+  runningConversations = null,
+  activeConversation = null,
+  nowMs = Date.now(),
+  minCooldownMs = 45_000,
+  bypassGraceMs = 8_000,
+  idleResyncMs = 180_000,
+  trafficSilenceMs = 60_000,
+} = {}) {
+  if (!lsSwitched || !hasServer || !(lastSetUrlAtMs > 0)) return false;
+  if (nowMs - lastSetUrlAtMs < minCooldownMs) return false;
+  let newestStepMs = Number(activeConversation?.recentSteps?.[0]?.createdAtMs || 0);
+  const runningList = Array.isArray(runningConversations) ? runningConversations : [];
+  for (let i = 0; i < runningList.length; i += 1) {
+    const conv = runningList[i];
+    if (!conv) continue;
+    const cm = Number(conv.lastModifiedMs || 0);
+    if (cm > newestStepMs) newestStepMs = cm;
+    for (const sub of conv.subagents || []) {
+      const sm = Number(sub?.lastModifiedMs || 0);
+      if (sub?.isRunning && sm > newestStepMs) newestStepMs = sm;
+    }
+  }
+  if (
+    newestStepMs > 0 &&
+    nowMs - newestStepMs <= 90_000 &&
+    newestStepMs > lastProxyGenerateAtMs + bypassGraceMs &&
+    newestStepMs > lastSetUrlAtMs + bypassGraceMs
+  ) {
+    return true;
+  }
+  return (
+    nowMs - lastSetUrlAtMs >= idleResyncMs &&
+    nowMs - lastProxyTrafficAtMs >= trafficSilenceMs
+  );
+}
+
 export {
   applyActiveUploadsToRunningViews,
   buildUploadProgressLiveActivity,

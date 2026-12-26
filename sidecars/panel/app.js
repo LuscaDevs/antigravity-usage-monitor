@@ -8727,7 +8727,7 @@ return { stripVendorModelPrefix, stripModelVendorPrefix, stripModelEffortSuffix,
 })();
 
 // --- src/domain/agentPresentation.js ---
-const { getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveUploadBytes, formatLiveUploadDurationSec, formatLiveUploadBadge, formatLiveUploadTooltip, getLatestUploadSignature, formatLiveActivityDetail, getTaskStepsSignature, formatLiveTaskStepsProgress } = (() => {
+const { getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveUploadBytes, formatLiveUploadDurationSec, formatLiveUploadBadge, formatStepUploadCellText, formatLiveUploadTooltip, getLatestUploadSignature, formatLiveActivityDetail, getTaskStepsSignature, formatLiveTaskStepsProgress } = (() => {
 function getAgentBadgeClass(index = 0,isMain = false){
 if(isMain || index <= 0)return 'badge-main';
 const slot =((index - 1)% 3)+ 1;
@@ -8896,27 +8896,43 @@ if(ms < 1000)return `${Math.round(ms)}ms`;
 const sec = ms / 1000;
 return sec >= 10 ? `${sec.toFixed(1)}s` : `${sec.toFixed(2).replace(/0$/,'')}s`;
 }
-function formatLiveUploadBadge(upload,{compact = false} ={}){
+function formatLiveUploadBadge(upload,{compact = false,includeSpeed = false} ={}){
 if(!upload || typeof upload !== 'object')return '';
 const phase = String(upload.phase || 'done');
 const uploaded = Math.max(0,Number(upload.uploadedBytes || 0));
 const total = Math.max(0,Number(upload.totalBytes || 0));
+const speed = Math.max(0,Number(upload.speedBytesPerSec || 0));
+const speedSuffix =
+includeSpeed && speed > 0 ? ` · ${formatLiveUploadBytes(speed,{compact})}/s` : '';
 if(phase === 'uploading'){
 if(total > 0){
 const upStr = formatLiveUploadBytes(uploaded,{compact: true});
 const totStr = formatLiveUploadBytes(total,{compact: true});
-return compact ? `↑${upStr}/${totStr}` : `↑ ${upStr}/${totStr}`;
+const base = compact ? `↑${upStr}/${totStr}` : `↑ ${upStr}/${totStr}`;
+return `${base}${speedSuffix}`;
 }
 if(uploaded > 0){
 const upStr = formatLiveUploadBytes(uploaded,{compact});
-return compact ? `↑${upStr}` : `↑ ${upStr}`;
+const base = compact ? `↑${upStr}` : `↑ ${upStr}`;
+return `${base}${speedSuffix}`;
 }
 return '';
 }
 const doneBytes = total || uploaded;
 if(!(doneBytes > 0))return '';
 const sizeStr = formatLiveUploadBytes(doneBytes,{compact});
-return compact ? `↑${sizeStr}` : `↑ ${sizeStr}`;
+const base = compact ? `↑${sizeStr}` : `↑ ${sizeStr}`;
+return `${base}${speedSuffix}`;
+}
+function formatStepUploadCellText(rawBytes,rawSpeedBps = 0){
+const bytes = Number(rawBytes || 0);
+if(!Number.isFinite(bytes)|| !(bytes > 0))return '';
+const sizeStr = formatLiveUploadBytes(bytes);
+const speed = Number(rawSpeedBps || 0);
+if(Number.isFinite(speed)&& speed > 0){
+return `${sizeStr} · ${formatLiveUploadBytes(speed)}/s`;
+}
+return sizeStr;
 }
 function formatLiveUploadTooltip(upload){
 if(!upload || typeof upload !== 'object')return '';
@@ -8992,7 +9008,7 @@ done: Math.max(0,Number(taskSteps.done || 0)),
 total: Math.max(1,Number(taskSteps.total || 0)),
 });
 }
-return { getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveUploadBytes, formatLiveUploadDurationSec, formatLiveUploadBadge, formatLiveUploadTooltip, getLatestUploadSignature, formatLiveActivityDetail, getTaskStepsSignature, formatLiveTaskStepsProgress };
+return { getAgentBadgeClass, formatAgentBadgeText, formatAgentLabel, formatConversationMeta, formatLiveActivityLabel, formatLiveUploadBytes, formatLiveUploadDurationSec, formatLiveUploadBadge, formatStepUploadCellText, formatLiveUploadTooltip, getLatestUploadSignature, formatLiveActivityDetail, getTaskStepsSignature, formatLiveTaskStepsProgress };
 })();
 
 // --- src/domain/stepDiagnostics.js ---
@@ -35774,7 +35790,7 @@ h(
 {className: 'live-task-header-right'},
 showSessionExtras
 ?[mainUploadBadge,elapsedEl]
-:[mainUploadBadge,subToggleBtn,elapsedEl]
+:[subToggleBtn,mainUploadBadge,elapsedEl]
 ),
 ]);
 const metaRowEl = showSessionExtras
@@ -36112,7 +36128,7 @@ const isExpanded = resolveIsExpanded(item);
 patchText(refs.mainBadge,t('fmt.mainBadge'));
 patchAttr(refs.mainBadge,'hidden',subCount === 0);
 const showSubToggle = subCount > 0 && showSubagents;
-const mainUploadText = formatLiveUploadBadge(item.latestUpload);
+const mainUploadText = formatLiveUploadBadge(item.latestUpload,{includeSpeed: true});
 const hasMainUpload = Boolean(mainUploadText);
 patchAttr(refs.mainUploadBadge,'hidden',!hasMainUpload);
 if(hasMainUpload){
@@ -37675,15 +37691,16 @@ return{td,refs:{td,valEl}};
 },
 updateCell:(refs,st)=>{
 const bytes = Number(st?.uploadBytes || 0);
+const speed = Number(st?.uploadSpeedBps || 0);
 if(Number.isFinite(bytes)&& bytes > 0){
-patchText(refs.valEl,formatLiveUploadBytes(bytes));
+patchText(refs.valEl,formatStepUploadCellText(bytes,speed));
 patchAttr(refs.valEl,'class','step-cell-metric');
 const tip = formatLiveUploadTooltip({
 phase: 'done',
 totalBytes: bytes,
 uploadedBytes: bytes,
 durationMs: Number(st?.uploadDurationMs || 0),
-speedBytesPerSec: Number(st?.uploadSpeedBps || 0),
+speedBytesPerSec: speed,
 });
 patchAttr(refs.td,'title',tip || null);
 } else{
@@ -40274,7 +40291,8 @@ bestDurObj = st;
 if(needUploadBytes){
 const bytes = Number(st.uploadBytes || 0);
 if(Number.isFinite(bytes)&& bytes > 0){
-const score = estProportionalTextWidth(formatLiveUploadBytes(bytes))* 1e6 + bytes;
+const text = formatStepUploadCellText(bytes,st.uploadSpeedBps);
+const score = estProportionalTextWidth(text)* 1e6 + bytes;
 if(score > maxUploadScore){
 maxUploadScore = score;
 bestUploadObj = st;

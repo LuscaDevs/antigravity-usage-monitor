@@ -394,7 +394,7 @@ export const LiveActivityWidget = defineComponent({
           { className: 'live-task-header-right' },
           showSessionExtras
             ? [mainUploadBadge, elapsedEl]
-            : [mainUploadBadge, subToggleBtn, elapsedEl]
+            : [subToggleBtn, mainUploadBadge, elapsedEl]
         ),
       ]);
 
@@ -759,7 +759,7 @@ export const LiveActivityWidget = defineComponent({
           patchText(refs.mainBadge, t('fmt.mainBadge'));
           patchAttr(refs.mainBadge, 'hidden', subCount === 0);
           const showSubToggle = subCount > 0 && showSubagents;
-          const mainUploadText = formatLiveUploadBadge(item.latestUpload);
+          const mainUploadText = formatLiveUploadBadge(item.latestUpload, { includeSpeed: true });
           const hasMainUpload = Boolean(mainUploadText);
           patchAttr(refs.mainUploadBadge, 'hidden', !hasMainUpload);
           if (hasMainUpload) {

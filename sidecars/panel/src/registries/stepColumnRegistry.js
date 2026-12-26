@@ -7,7 +7,7 @@
 
 import { applyStageColorVars, h, patchAttr, patchClasses, patchText } from '../core/domPatch.js';
 import { formatCachePct, formatMetric, formatSpeedMetric, formatTokens, formatUsd, resolveMetricStageStyle } from '../core/formatters.js';
-import { formatLiveUploadBytes, formatLiveUploadTooltip } from '../domain/agentPresentation.js';
+import { formatLiveUploadTooltip, formatStepUploadCellText } from '../domain/agentPresentation.js';
 import { resolveModelDisplayInfo } from '../domain/modelPresentation.js';
 import { formatStreamSpeedHoverTip, hasStepCacheDiagnosis, speedReasonText } from '../domain/stepDiagnostics.js';
 import { t } from '../i18n/index.js';
@@ -592,15 +592,16 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     },
     updateCell: (refs, st) => {
       const bytes = Number(st?.uploadBytes || 0);
+      const speed = Number(st?.uploadSpeedBps || 0);
       if (Number.isFinite(bytes) && bytes > 0) {
-        patchText(refs.valEl, formatLiveUploadBytes(bytes));
+        patchText(refs.valEl, formatStepUploadCellText(bytes, speed));
         patchAttr(refs.valEl, 'class', 'step-cell-metric');
         const tip = formatLiveUploadTooltip({
           phase: 'done',
           totalBytes: bytes,
           uploadedBytes: bytes,
           durationMs: Number(st?.uploadDurationMs || 0),
-          speedBytesPerSec: Number(st?.uploadSpeedBps || 0),
+          speedBytesPerSec: speed,
         });
         patchAttr(refs.td, 'title', tip || null);
       } else {

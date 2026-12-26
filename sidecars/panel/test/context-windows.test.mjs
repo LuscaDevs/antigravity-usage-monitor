@@ -2481,17 +2481,17 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     });
     const mainBadge = widget.el.querySelector('.live-upload-badge');
     assert.ok(mainBadge && !mainBadge.hasAttribute('hidden'), 'main running card keeps upload badge visible during tool execution');
-    assert.match(mainBadge.textContent, /↑\s*2\.42 MB/);
+    assert.match(mainBadge.textContent, /↑\s*2\.42 MB\s*·\s*1\.\d+ MB\/s/);
     assert.equal(mainBadge.classList.contains('is-uploading'), false);
 
     const subBadge = widget.el.querySelector('.live-sub-upload');
     assert.ok(subBadge && !subBadge.hasAttribute('hidden'), 'running subagent keeps upload badge visible during thinking');
     assert.match(subBadge.textContent, /↑\s*625 KB/);
 
-    // Step column DOM rendering
+    // Step column DOM rendering shows both upload size and speed
     const cell1 = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
     STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cell1.refs, overlaid.recentSteps[0], {});
-    assert.equal(cell1.refs.valEl.textContent, '2.42 MB');
+    assert.match(cell1.refs.valEl.textContent, /^2\.42 MB\s*·\s*1\.\d+ MB\/s$/);
     assert.equal(cell1.refs.valEl.classList.contains('tone-muted'), false);
     const cellOld = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
     STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cellOld.refs, stepOldHistorical, {});
@@ -2615,4 +2615,167 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
   assert.equal(runWithStale[1].latestUpload, undefined, 'stale background task does not steal closer active task upload');
   assert.equal(idleAfter.latestUpload, undefined, 'consumed unbound upload does not leak to unrelated idle activeConversation');
   multiTracker.clear();
+
+  // 6. Gzip head sniffer extracts cascade_id & model, filters hidden safety monitor, ignores non-streaming generateContent, and self-heals SetCloudCodeURL drift
+  const zlibMod = await import('node:zlib');
+  const { shouldReassertCloudCodeProxyLease } = await import('../backend/bridge/cloudcode-rewrites.mjs');
+  const { createCloudCodeProxyController } = await import('../backend/bridge/cloudcode-proxy.mjs');
+  let gzNow = 1_700_000_500_000;
+  const gzTracker = createCloudCodeUploadTracker({
+    sampleIntervalMs: 0,
+    maxRecent: 10,
+    nowFn: () => gzNow,
+  });
+  const cidGz = 'eeeeeeee-1111-4222-8333-444444444444';
+  const gzMainBuf = zlibMod.gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        model: 'models/gemini-4-neon',
+        request: {
+          session_id: cidGz,
+          contents: [{ role: 'user', parts: [{ text: 'hello '.repeat(500) }] }],
+        },
+      }),
+      'utf8'
+    )
+  );
+  const hGzMain = gzTracker.startUpload({
+    endpointName: 'streamGenerateContent',
+    contentLength: String(gzMainBuf.length),
+    headers: { 'content-encoding': 'gzip' },
+    zlib: zlibMod,
+  });
+  hGzMain.onInboundChunk(gzMainBuf);
+  hGzMain.onInboundEnd();
+  gzNow += 120;
+  hGzMain.onUpstreamFinish();
+  gzNow += 5000; // 5s model TTFT must NOT pollute upload duration!
+  hGzMain.onUpstreamResponseHeaders(200);
+  hGzMain.onFirstResponseChunk();
+  const gzDone = gzTracker.getRecentCompleted();
+  assert.equal(gzDone.length, 1);
+  assert.equal(gzDone[0].cascadeId, cidGz, 'gzip head sniff extracts session_id');
+  assert.equal(gzDone[0].model, 'gemini-4-neon', 'gzip head sniff extracts model');
+  assert.equal(gzDone[0].durationMs, 120, 'upload duration uses upReqFinishedAtMs instead of model TTFT');
+  assert.ok(gzDone[0].speedBytesPerSec > 0, 'fast upload computes non-zero avg speed');
+
+  // Hidden safety monitor streamGenerateContent must be excluded from upload history
+  const gzAuxBuf = zlibMod.gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        model: 'models/gemini-4-hydrogen-sonar',
+        request: {
+          contents: [{ role: 'user', parts: [{ text: 'LLM Monitor severe_internal_risks_agy check' }] }],
+        },
+      }),
+      'utf8'
+    )
+  );
+  const hGzAux = gzTracker.startUpload({
+    endpointName: 'streamGenerateContent',
+    contentLength: String(gzAuxBuf.length),
+    headers: { 'content-encoding': 'gzip' },
+    zlib: zlibMod,
+  });
+  hGzAux.onInboundChunk(gzAuxBuf);
+  hGzAux.onInboundEnd();
+  hGzAux.onUpstreamResponseHeaders(200);
+  hGzAux.onFirstResponseChunk();
+  assert.equal(gzTracker.getRecentCompleted().length, 1, 'hidden safety monitor upload is not archived');
+  gzTracker.clear();
+
+  // Proxy ignores non-streaming /v1internal:generateContent micro-helpers (e.g. 684B title/summary calls)
+  const upstreamSrv = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"candidates":[]}');
+  });
+  await new Promise((r) => upstreamSrv.listen(0, '127.0.0.1', r));
+  const upPort = upstreamSrv.address().port;
+  const rpcLog = [];
+  const proxyCtrl = createCloudCodeProxyController({
+    allowHttpUpstream: true,
+    allowTestEndpoint: true,
+    detectUpstreamFn: () => `http://127.0.0.1:${upPort}`,
+    detectProxyFn: async () => '',
+    getEndpointFn: () => ({ baseUrl: 'http://127.0.0.1:9999', addr: '127.0.0.1:9999', csrfToken: 'tok' }),
+    callRpcFn: async (method, payload) => {
+      rpcLog.push({ method, payload });
+      return {};
+    },
+    stateFilePath: '',
+  });
+  try {
+    const stP = await proxyCtrl.reconcile({ enabled: true, trackUploadProgress: true });
+    assert.equal(stP.active, true);
+    const rAux = await fetch(`${stP.localUrl}/v1internal:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-2.5-flash-lite', prompt: 'short title' }),
+    });
+    assert.equal(rAux.status, 200);
+    await rAux.text();
+    assert.equal(
+      proxyCtrl.getUploadHistory().recent.length,
+      0,
+      'non-streaming /v1internal:generateContent helper must not pollute upload history'
+    );
+    const rStream = await fetch(`${stP.localUrl}/v1internal:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-4-neon', contents: [{ text: 'real turn'.repeat(100) }] }),
+    });
+    assert.equal(rStream.status, 200);
+    await rStream.text();
+    assert.equal(
+      proxyCtrl.getUploadHistory().recent.length,
+      1,
+      '/v1internal:streamGenerateContent turn is recorded cleanly'
+    );
+  } finally {
+    await proxyCtrl.stop();
+    await new Promise((r) => upstreamSrv.close(r));
+  }
+
+  // Self-healing SetCloudCodeURL lease detection
+  const leaseNow = 1_700_001_000_000;
+  assert.equal(
+    shouldReassertCloudCodeProxyLease({
+      lsSwitched: true,
+      hasServer: true,
+      lastSetUrlAtMs: leaseNow - 60_000,
+      lastProxyTrafficAtMs: leaseNow - 30_000,
+      lastProxyGenerateAtMs: leaseNow - 30_000,
+      runningConversations: [{ isMainRunning: true, lastModifiedMs: leaseNow - 5_000 }],
+      nowMs: leaseNow,
+    }),
+    true,
+    'reasserts SetCloudCodeURL when running steps advance without hitting local proxy'
+  );
+  assert.equal(
+    shouldReassertCloudCodeProxyLease({
+      lsSwitched: true,
+      hasServer: true,
+      lastSetUrlAtMs: leaseNow - 60_000,
+      lastProxyTrafficAtMs: leaseNow - 2_000,
+      lastProxyGenerateAtMs: leaseNow - 4_000,
+      runningConversations: [{ isMainRunning: true, lastModifiedMs: leaseNow - 5_000 }],
+      nowMs: leaseNow,
+    }),
+    false,
+    'stays quiet when streamGenerateContent traffic is actively hitting proxy'
+  );
+  assert.equal(
+    shouldReassertCloudCodeProxyLease({
+      lsSwitched: true,
+      hasServer: true,
+      lastSetUrlAtMs: leaseNow - 200_000,
+      lastProxyTrafficAtMs: leaseNow - 90_000,
+      lastProxyGenerateAtMs: leaseNow - 200_000,
+      runningConversations: [],
+      nowMs: leaseNow,
+    }),
+    true,
+    'reasserts SetCloudCodeURL after prolonged traffic silence past LS 3-min window'
+  );
 });

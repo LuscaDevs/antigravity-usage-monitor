@@ -17,6 +17,24 @@ const CC_UPLOAD_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CC_UPLOAD_BODY_UUID_RE =
   /"(?:cascade_id|cascadeId|session_id|sessionId)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i;
+const CC_UPLOAD_BODY_MODEL_RE = /"model"\s*:\s*"(?:models\/)?([a-z0-9._:/-]+)"/i;
+const CC_UPLOAD_AUX_HINT_RE =
+  /\b(?:severe_internal_risks_agy|sir_flash_lite|LLM Monitor|agy_tool_safety)\b/i;
+
+function ccUploadApplyHeadText(entry, text) {
+  if (!entry || !text) return;
+  if (!entry.cascadeId) {
+    const mCid = CC_UPLOAD_BODY_UUID_RE.exec(text);
+    if (mCid && mCid[1]) entry.cascadeId = mCid[1].toLowerCase();
+  }
+  if (!entry.model) {
+    const mMod = CC_UPLOAD_BODY_MODEL_RE.exec(text);
+    if (mMod && mMod[1]) entry.model = mMod[1].trim().toLowerCase();
+  }
+  if (!entry.isAuxiliary && CC_UPLOAD_AUX_HINT_RE.test(text)) {
+    entry.isAuxiliary = true;
+  }
+}
 
 function ccUploadReadHeaderCascadeId(headers) {
   if (!headers || typeof headers !== 'object') return '';
@@ -119,16 +137,18 @@ export function createCloudCodeUploadTracker({
   }
 
   function recordCompletedEntry(entry, now) {
-    if (!entry) return;
+    if (!entry || entry.isAuxiliary) return;
     const finalBytes = Math.max(
       0,
       Math.floor(Number(entry.totalBytes || entry.inboundBytes || entry.uploadedBytes || 0))
     );
     if (!(finalBytes > 0)) return;
-    const doneAtMs = entry.uploadDoneAtMs || now;
+    const doneAtMs = entry.uploadDoneAtMs || entry.upReqFinishedAtMs || now;
     const durationMs = Math.max(0, doneAtMs - entry.startedAtMs);
     const avgSpeedBytesPerSec =
-      durationMs >= 50 ? Math.max(0, Math.round((finalBytes * 1000) / durationMs)) : 0;
+      durationMs >= 10
+        ? Math.max(0, Math.round((finalBytes * 1000) / durationMs))
+        : Math.max(0, Math.round(Number(entry.peakSpeedBytesPerSec || 0)));
     const cid = String(entry.cascadeId || entry.boundCascadeId || '').trim().toLowerCase();
     const record = {
       id: entry.id,
@@ -142,6 +162,7 @@ export function createCloudCodeUploadTracker({
       startedAtMs: entry.startedAtMs,
       uploadDoneAtMs: doneAtMs,
       completedAtMs: now,
+      ...(entry.model ? { model: entry.model } : {}),
       ...(cid ? { cascadeId: cid } : {}),
     };
     recentCompleted.push(record);
@@ -192,6 +213,9 @@ export function createCloudCodeUploadTracker({
         0,
         Math.round((entry.uploadedBytes - anchor.bytes) / dtSec)
       );
+      if (entry.speedBytesPerSec > entry.peakSpeedBytesPerSec) {
+        entry.peakSpeedBytesPerSec = entry.speedBytesPerSec;
+      }
     }
 
     if (entry.upReqFinished && pendingQueue === 0 && (entry.inboundEnded || entry.totalBytes != null)) {
@@ -224,6 +248,7 @@ export function createCloudCodeUploadTracker({
     entry.socket = null;
     entry.upReq = null;
     entry.sniffedHead = '';
+    entry.gzChunks = null;
     activeMap.delete(entry.id);
     stopTimerIfIdle();
   }
@@ -278,7 +303,12 @@ export function createCloudCodeUploadTracker({
     return false;
   }
 
-  function startUpload({ endpointName = 'streamGenerateContent', contentLength = null, headers = null } = {}) {
+  function startUpload({
+    endpointName = 'streamGenerateContent',
+    contentLength = null,
+    headers = null,
+    zlib = null,
+  } = {}) {
     const startMs = nowFn();
     while (activeMap.size >= CC_UPLOAD_MAX_ACTIVE) {
       const oldest = activeMap.values().next().value;
@@ -288,6 +318,8 @@ export function createCloudCodeUploadTracker({
     const parsedTotal = Number(contentLength);
     const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? Math.floor(parsedTotal) : null;
     const reqEncoding = String(headers?.['content-encoding'] || '').trim().toLowerCase();
+    const isGz = reqEncoding.includes('gzip') || reqEncoding.includes('deflate');
+    const canGzSniff = isGz && Boolean(zlib && (zlib.gunzipSync || zlib.inflateSync));
     const initialCid = ccUploadReadHeaderCascadeId(headers);
     const id = `up_${++seq}`;
     const entry = {
@@ -296,15 +328,22 @@ export function createCloudCodeUploadTracker({
       phase: 'uploading',
       startedAtMs: startMs,
       uploadDoneAtMs: 0,
+      upReqFinishedAtMs: 0,
       totalBytes,
       inboundBytes: 0,
       inboundEnded: false,
       uploadedBytes: 0,
       speedBytesPerSec: 0,
+      peakSpeedBytesPerSec: 0,
       cascadeId: initialCid,
       boundCascadeId: '',
+      model: '',
+      isAuxiliary: false,
       sniffedHead: '',
-      sniffDone: Boolean(initialCid) || Boolean(reqEncoding && reqEncoding !== 'identity'),
+      sniffDone: !canGzSniff && Boolean(reqEncoding && reqEncoding !== 'identity'),
+      gzSniffing: canGzSniff,
+      gzChunks: canGzSniff ? [] : null,
+      gzBytes: 0,
       socket: null,
       upReq: null,
       onSocketDrain: null,
@@ -319,37 +358,64 @@ export function createCloudCodeUploadTracker({
     activeMap.set(id, entry);
     ensureTimerStarted();
 
+    function runCompressedHeadSniff() {
+      if (!entry.gzSniffing || entry.sniffDone || !entry.gzChunks?.length) return;
+      entry.sniffDone = true;
+      const raw = Buffer.concat(entry.gzChunks);
+      entry.gzChunks = null;
+      const prefix = raw.length > 4096 ? raw.subarray(0, 4096) : raw;
+      try {
+        const fn = reqEncoding.includes('deflate') ? zlib.inflateSync : zlib.gunzipSync;
+        if (typeof fn !== 'function') return;
+        const decoded = fn(prefix, {
+          finishFlush: zlib.constants?.Z_SYNC_FLUSH,
+          maxOutputLength: 512 * 1024,
+        });
+        ccUploadApplyHeadText(entry, decoded.toString('utf8', 0, Math.min(decoded.length, 4096)));
+      } catch {
+        // 忽略截断流或极端压缩比解码异常，不影响主转发链路
+      }
+    }
+
     return {
       id,
       onInboundChunk(chunk) {
         if (entry.finished || !chunk) return;
         const len = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk), 'utf8');
         entry.inboundBytes += len;
-        if (!entry.sniffDone) {
-          const remaining = CC_UPLOAD_SNIFF_LIMIT_BYTES - entry.sniffedHead.length;
-          if (remaining > 0) {
-            const text = Buffer.isBuffer(chunk)
-              ? chunk.subarray(0, remaining).toString('utf8')
-              : String(chunk).slice(0, remaining);
-            entry.sniffedHead += text;
+        if (entry.sniffDone) return;
+        if (entry.gzSniffing && entry.gzChunks) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          const room = CC_UPLOAD_SNIFF_LIMIT_BYTES - entry.gzBytes;
+          if (room > 0) {
+            entry.gzChunks.push(buf.length > room ? buf.subarray(0, room) : buf);
+            entry.gzBytes += Math.min(buf.length, room);
           }
-          const m = CC_UPLOAD_BODY_UUID_RE.exec(entry.sniffedHead);
-          if (m && m[1]) {
-            entry.cascadeId = m[1].toLowerCase();
-            entry.sniffDone = true;
-            entry.sniffedHead = '';
-          } else if (
-            entry.sniffedHead.length >= CC_UPLOAD_SNIFF_LIMIT_BYTES ||
-            entry.inboundBytes >= CC_UPLOAD_SNIFF_LIMIT_BYTES
-          ) {
-            entry.sniffDone = true;
-            entry.sniffedHead = '';
-          }
+          if (entry.gzBytes >= 4096) runCompressedHeadSniff();
+          return;
+        }
+        const remaining = CC_UPLOAD_SNIFF_LIMIT_BYTES - entry.sniffedHead.length;
+        if (remaining > 0) {
+          const text = Buffer.isBuffer(chunk)
+            ? chunk.subarray(0, remaining).toString('utf8')
+            : String(chunk).slice(0, remaining);
+          entry.sniffedHead += text;
+        }
+        ccUploadApplyHeadText(entry, entry.sniffedHead);
+        if (
+          (entry.cascadeId && entry.model) ||
+          entry.isAuxiliary ||
+          entry.sniffedHead.length >= CC_UPLOAD_SNIFF_LIMIT_BYTES ||
+          entry.inboundBytes >= CC_UPLOAD_SNIFF_LIMIT_BYTES
+        ) {
+          entry.sniffDone = true;
+          entry.sniffedHead = '';
         }
       },
       onInboundEnd() {
         if (entry.finished) return;
         entry.inboundEnded = true;
+        if (entry.gzSniffing && !entry.sniffDone) runCompressedHeadSniff();
         entry.sniffDone = true;
         entry.sniffedHead = '';
         if (entry.totalBytes == null && entry.inboundBytes > 0) {
@@ -374,6 +440,7 @@ export function createCloudCodeUploadTracker({
       onUpstreamFinish() {
         if (entry.finished) return;
         entry.upReqFinished = true;
+        if (!entry.upReqFinishedAtMs) entry.upReqFinishedAtMs = nowFn();
         sampleEntry(entry, nowFn());
       },
       onUpstreamResponseHeaders(statusCode = 200) {
@@ -392,7 +459,7 @@ export function createCloudCodeUploadTracker({
           entry.uploadedBytes = entry.inboundBytes;
         }
         entry.phase = 'ttft';
-        if (!entry.uploadDoneAtMs) entry.uploadDoneAtMs = nowFn();
+        if (!entry.uploadDoneAtMs) entry.uploadDoneAtMs = entry.upReqFinishedAtMs || nowFn();
         entry.speedBytesPerSec = 0;
       },
       onFirstResponseChunk() {
@@ -413,6 +480,7 @@ export function createCloudCodeUploadTracker({
     sampleAll(now);
     const list = [];
     for (const entry of activeMap.values()) {
+      if (entry.isAuxiliary) continue;
       const percent =
         entry.phase === 'ttft'
           ? 100
@@ -436,6 +504,7 @@ export function createCloudCodeUploadTracker({
         durationMs,
         startedAtMs: entry.startedAtMs,
         uploadDoneAtMs: doneMs,
+        ...(entry.model ? { model: entry.model } : {}),
         ...(cid ? { cascadeId: cid } : {}),
       });
     }
@@ -844,6 +913,7 @@ export function applyActiveUploadsToRunningViews(
     if (conv.isMainRunning) {
       const target = {
         cidLower,
+        model: String(conv.model || '').trim().toLowerCase(),
         isSelected: Boolean(conv.isCurrentSelected),
         lastModifiedMs: Number(conv.lastModifiedMs || 0),
         getAct: () => conv.mainActivity,
@@ -871,6 +941,7 @@ export function applyActiveUploadsToRunningViews(
       if (!sub.isRunning) continue;
       const target = {
         cidLower: subLower,
+        model: String(sub.model || '').trim().toLowerCase(),
         isSelected: false,
         lastModifiedMs: Number(sub.lastModifiedMs || 0),
         getAct: () => sub.liveActivity,
@@ -1013,8 +1084,12 @@ export function applyActiveUploadsToRunningViews(
       const rec = unboundFreshRecent[uIdx];
       const uStart = Number(rec.startedAtMs || 0);
       const uDone = Number(rec.completedAtMs || uStart);
+      const recModel = String(rec.model || '').trim().toLowerCase();
       const candidates = targets.filter((t) => {
         if (t.hasActiveUpload || boundTargetsThisPass.has(t)) return false;
+        if (recModel && t.model && recModel.includes('flash-lite') && !t.model.includes('flash-lite')) {
+          return false;
+        }
         const prevStart = Number(t.currentUpload?.startedAtMs || 0);
         if (t.currentUpload && !(uStart > prevStart)) return false;
         const refTs = Math.max(Number(t.getAct?.()?.startedAtMs || 0), t.lastModifiedMs);
@@ -1026,6 +1101,11 @@ export function applyActiveUploadsToRunningViews(
       });
       if (candidates.length === 0) continue;
       candidates.sort((a, b) => {
+        if (recModel) {
+          const aMatch = a.model && (a.model === recModel || a.model.includes(recModel) || recModel.includes(a.model)) ? 0 : 1;
+          const bMatch = b.model && (b.model === recModel || b.model.includes(recModel) || recModel.includes(b.model)) ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+        }
         const aRef = Math.max(Number(a.getAct?.()?.startedAtMs || 0), a.lastModifiedMs);
         const bRef = Math.max(Number(b.getAct?.()?.startedAtMs || 0), b.lastModifiedMs);
         const aDist =

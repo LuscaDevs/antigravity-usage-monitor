@@ -212,27 +212,44 @@ export function formatLiveUploadDurationSec(durationMs) {
   return sec >= 10 ? `${sec.toFixed(1)}s` : `${sec.toFixed(2).replace(/0$/, '')}s`;
 }
 
-export function formatLiveUploadBadge(upload, { compact = false } = {}) {
+export function formatLiveUploadBadge(upload, { compact = false, includeSpeed = false } = {}) {
   if (!upload || typeof upload !== 'object') return '';
   const phase = String(upload.phase || 'done');
   const uploaded = Math.max(0, Number(upload.uploadedBytes || 0));
   const total = Math.max(0, Number(upload.totalBytes || 0));
+  const speed = Math.max(0, Number(upload.speedBytesPerSec || 0));
+  const speedSuffix =
+    includeSpeed && speed > 0 ? ` · ${formatLiveUploadBytes(speed, { compact })}/s` : '';
   if (phase === 'uploading') {
     if (total > 0) {
       const upStr = formatLiveUploadBytes(uploaded, { compact: true });
       const totStr = formatLiveUploadBytes(total, { compact: true });
-      return compact ? `↑${upStr}/${totStr}` : `↑ ${upStr}/${totStr}`;
+      const base = compact ? `↑${upStr}/${totStr}` : `↑ ${upStr}/${totStr}`;
+      return `${base}${speedSuffix}`;
     }
     if (uploaded > 0) {
       const upStr = formatLiveUploadBytes(uploaded, { compact });
-      return compact ? `↑${upStr}` : `↑ ${upStr}`;
+      const base = compact ? `↑${upStr}` : `↑ ${upStr}`;
+      return `${base}${speedSuffix}`;
     }
     return '';
   }
   const doneBytes = total || uploaded;
   if (!(doneBytes > 0)) return '';
   const sizeStr = formatLiveUploadBytes(doneBytes, { compact });
-  return compact ? `↑${sizeStr}` : `↑ ${sizeStr}`;
+  const base = compact ? `↑${sizeStr}` : `↑ ${sizeStr}`;
+  return `${base}${speedSuffix}`;
+}
+
+export function formatStepUploadCellText(rawBytes, rawSpeedBps = 0) {
+  const bytes = Number(rawBytes || 0);
+  if (!Number.isFinite(bytes) || !(bytes > 0)) return '';
+  const sizeStr = formatLiveUploadBytes(bytes);
+  const speed = Number(rawSpeedBps || 0);
+  if (Number.isFinite(speed) && speed > 0) {
+    return `${sizeStr} · ${formatLiveUploadBytes(speed)}/s`;
+  }
+  return sizeStr;
 }
 
 export function formatLiveUploadTooltip(upload) {

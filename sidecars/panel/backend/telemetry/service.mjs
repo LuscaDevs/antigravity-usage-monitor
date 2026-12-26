@@ -873,7 +873,7 @@ export async function buildTelemetryPayloadInternal(
       cacheStore,
     }
   );
-  if (!isRemote && isUploadProgressFeatureActive(settings)) activeConversationWithSafety = applyActiveUploadsToRunningViews(runningConversations, getDefaultCloudCodeUploadHistory(), activeConversationWithSafety);
+  if (!isRemote && isUploadProgressFeatureActive(settings)) activeConversationWithSafety = applyActiveUploadsToRunningViews(runningConversations, getDefaultCloudCodeUploadHistory(runningConversations, activeConversationWithSafety), activeConversationWithSafety);
   maybeScheduleBackgroundDeveloperRadarCheck(settings, isRemote ? endpoint : null);
 
   const finalPayload = {
