@@ -903,6 +903,7 @@ export function projectDisplayStep(st) {
     streamBufferedHint, anomaly, anomalySig,
     safetyReview, safetyReviewSig,
     cacheDiagnosis, cacheDiagnosisSig,
+    uploadBytes, uploadDurationMs, uploadSpeedBps,
     contextTokens, inputTokens, cacheReadTokens,
     outputTokens, thinkingTokens, responseTokens, cacheHitPct, costUsd, inCostUsd,
     cacheCostUsd, outCostUsd, agentId, agentCascadeId, agentKind, agentOrdinal,
@@ -923,6 +924,13 @@ export function projectDisplayStep(st) {
     ...(anomaly ? { anomaly, anomalySig } : {}),
     ...(safetyReview ? { safetyReview, safetyReviewSig } : {}),
     ...(cacheDiagnosis ? { cacheDiagnosis, cacheDiagnosisSig } : {}),
+    ...(Number(uploadBytes) > 0
+      ? {
+          uploadBytes: Math.floor(Number(uploadBytes)),
+          ...(Number(uploadDurationMs) > 0 ? { uploadDurationMs: Math.floor(Number(uploadDurationMs)) } : {}),
+          ...(Number(uploadSpeedBps) > 0 ? { uploadSpeedBps: Math.round(Number(uploadSpeedBps)) } : {}),
+        }
+      : {}),
     contextTokens, inputTokens, cacheReadTokens,
     outputTokens, thinkingTokens, responseTokens, cacheHitPct, costUsd, inCostUsd,
     cacheCostUsd, outCostUsd, agentId, agentCascadeId, agentKind, agentOrdinal,
@@ -985,7 +993,10 @@ export function areExactDisplayStepsEqual(before, after) {
     before.rootTurnHasMedia === after.rootTurnHasMedia && before.rootTurnMediaOnly === after.rootTurnMediaOnly &&
     sameOptionalDisplayPayload(before.anomaly, before.anomalySig, after.anomaly, after.anomalySig) &&
     sameOptionalDisplayPayload(before.safetyReview, before.safetyReviewSig, after.safetyReview, after.safetyReviewSig) &&
-    sameOptionalDisplayPayload(before.cacheDiagnosis, before.cacheDiagnosisSig, after.cacheDiagnosis, after.cacheDiagnosisSig)
+    sameOptionalDisplayPayload(before.cacheDiagnosis, before.cacheDiagnosisSig, after.cacheDiagnosis, after.cacheDiagnosisSig) &&
+    before.uploadBytes === after.uploadBytes &&
+    before.uploadDurationMs === after.uploadDurationMs &&
+    before.uploadSpeedBps === after.uploadSpeedBps
   );
 }
 

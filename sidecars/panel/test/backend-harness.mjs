@@ -184,6 +184,7 @@ export const BACKEND_MODULE_FILES = [
   '../backend/launcher/ide-argv.mjs',
   '../backend/cli/install.mjs',
   '../backend/cli/usage-hook-config.mjs',
+  '../backend/bridge/cloudcode-upload-tracker.mjs',
   '../backend/bridge/cloudcode-rewrites.mjs',
   '../backend/bridge/cloudcode-proxy.mjs',
   '../backend/bridge/page-scripts.mjs',

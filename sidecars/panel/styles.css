@@ -3504,6 +3504,33 @@ html[data-standalone="true"] .app-shell {
   flex-shrink: 0;
 }
 
+.live-sub-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.live-upload-badge,
+.live-sub-upload {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--modern-surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.live-upload-badge.is-uploading,
+.live-sub-upload.is-uploading {
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--modern-surface-subtle));
+  color: var(--accent-primary);
+}
+
 .telemetry-matrix {
   --matrix-gap: 6px;
   --metric-row-h: calc(20px + 54px * var(--ui-font-scale, 1));
@@ -5480,6 +5507,8 @@ html[data-standalone="true"] .app-shell {
 .live-task-title-wrap[hidden],
 .live-task-main-row[hidden],
 .live-activity-elapsed[hidden],
+.live-upload-badge[hidden],
+.live-sub-upload[hidden],
 .live-sub-scroll-host[hidden],
 .live-sub-toggle[hidden] {
   display: none !important;

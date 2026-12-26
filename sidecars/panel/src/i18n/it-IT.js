@@ -2058,4 +2058,13 @@ export const I18N_MESSAGES_IT_IT = Object.freeze({
   'settings.str.consMonthlyBottomTokens': 'Token in basso',
   'settings.str.consSafetyAlert': 'Tag avviso',
   'settings.str.consSafetyBottomRow': 'Riga dettagli',
+  'live.uploadTipSize': 'Dimensione richiesta {size}',
+  'live.uploadTipDuration': 'Durata {duration}',
+  'live.uploadTipSpeed': 'Media {speed}',
+  'capMetric.upload_bytes': 'Dimensione invio',
+  'ovMetric.upload_bytes': 'Dimensione invio',
+  'ovMetric.subLatestUpload': 'Ultimo payload inviato',
+  'ovMetric.subUploadIdle': 'In attesa di richiesta',
+  'stepCol.upload_bytes.th': 'Invio',
+  'stepCol.upload_bytes.opt': 'Dimensione invio',
 });

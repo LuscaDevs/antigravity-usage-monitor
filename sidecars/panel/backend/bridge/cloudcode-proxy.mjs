@@ -413,6 +413,12 @@ export function createCloudCodeProxyController({
     return activeTrackUploadProgress ? uploadTracker.getSnapshot() : [];
   }
 
+  function getUploadHistory() {
+    return activeTrackUploadProgress
+      ? uploadTracker.getHistory()
+      : { active: [], recent: [], bindCascadeId: null };
+  }
+
   function getUpstreamDefaults() {
     return { ...upstreamDefaults };
   }
@@ -1075,6 +1081,7 @@ export function createCloudCodeProxyController({
     stop,
     getStatus,
     getActiveUploads,
+    getUploadHistory,
     getObservedTraffic,
     clearObservedTraffic,
     getUpstreamDefaults,
@@ -1125,6 +1132,13 @@ export function getDefaultCloudCodeProxyStatus() {
 export function getDefaultCloudCodeActiveUploads() {
   if (!defaultCloudCodeProxyController) return [];
   return defaultCloudCodeProxyController.getActiveUploads();
+}
+
+export function getDefaultCloudCodeUploadHistory() {
+  if (!defaultCloudCodeProxyController) {
+    return { active: [], recent: [], bindCascadeId: null };
+  }
+  return defaultCloudCodeProxyController.getUploadHistory();
 }
 
 export function getDefaultCloudCodeUpstreamDefaults() {

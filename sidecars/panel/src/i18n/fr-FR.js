@@ -2009,4 +2009,13 @@ export const I18N_MESSAGES_FR_FR = Object.freeze({
   "settings.str.consMonthlyBottomTokens": "Tokens en bas",
   "settings.str.consSafetyAlert": "Badge d’alerte",
   "settings.str.consSafetyBottomRow": "Ligne de détail",
+  "live.uploadTipSize": "Taille requête {size}",
+  "live.uploadTipDuration": "Durée {duration}",
+  "live.uploadTipSpeed": "Moy. {speed}",
+  "capMetric.upload_bytes": "Taille d'envoi",
+  "ovMetric.upload_bytes": "Taille d'envoi",
+  "ovMetric.subLatestUpload": "Dernière charge envoyée",
+  "ovMetric.subUploadIdle": "En attente de requête",
+  "stepCol.upload_bytes.th": "Envoi",
+  "stepCol.upload_bytes.opt": "Taille d'envoi",
 });

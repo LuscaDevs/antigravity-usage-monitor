@@ -2009,4 +2009,13 @@ export const I18N_MESSAGES_ZH_TW = Object.freeze({
   "settings.str.consMonthlyBottomTokens": "柱底 Token 標籤",
   "settings.str.consSafetyAlert": "狀態告警徽章",
   "settings.str.consSafetyBottomRow": "下排三分類明細列",
+  "live.uploadTipSize": "請求體積 {size}",
+  "live.uploadTipDuration": "耗時 {duration}",
+  "live.uploadTipSpeed": "均速 {speed}",
+  "capMetric.upload_bytes": "請求體積",
+  "ovMetric.upload_bytes": "請求體積",
+  "ovMetric.subLatestUpload": "最近上傳請求",
+  "ovMetric.subUploadIdle": "等待下一次請求",
+  "stepCol.upload_bytes.th": "請求體積",
+  "stepCol.upload_bytes.opt": "請求體積",
 });

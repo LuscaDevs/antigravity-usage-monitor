@@ -82,7 +82,7 @@ import {
   pricingCatalogRevision,
 } from '../pricing/catalog.mjs';
 import { getContextWindowGroups, getContextWindowModels, isUploadProgressFeatureActive } from '../settings/schema.mjs';
-import { applyActiveUploadsToRunningViews, getDefaultCloudCodeActiveUploads, getDefaultCloudCodeProxyStatus } from '../bridge/cloudcode-proxy.mjs';
+import { applyActiveUploadsToRunningViews, getDefaultCloudCodeProxyStatus, getDefaultCloudCodeUploadHistory } from '../bridge/cloudcode-proxy.mjs';
 import { getDefaultWindowBridgeStatus } from '../bridge/controller.mjs';
 import {
   getDeveloperRadarTelemetrySummary,
@@ -873,7 +873,7 @@ export async function buildTelemetryPayloadInternal(
       cacheStore,
     }
   );
-  if (!isRemote && isUploadProgressFeatureActive(settings)) activeConversationWithSafety = applyActiveUploadsToRunningViews(runningConversations, getDefaultCloudCodeActiveUploads(), activeConversationWithSafety);
+  if (!isRemote && isUploadProgressFeatureActive(settings)) activeConversationWithSafety = applyActiveUploadsToRunningViews(runningConversations, getDefaultCloudCodeUploadHistory(), activeConversationWithSafety);
   maybeScheduleBackgroundDeveloperRadarCheck(settings, isRemote ? endpoint : null);
 
   const finalPayload = {

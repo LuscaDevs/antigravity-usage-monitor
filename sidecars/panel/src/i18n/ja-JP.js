@@ -2009,4 +2009,13 @@ export const I18N_MESSAGES_JA_JP = Object.freeze({
   "settings.str.consMonthlyBottomTokens": "下部トークン表示",
   "settings.str.consSafetyAlert": "アラートバッジ",
   "settings.str.consSafetyBottomRow": "内訳詳細行",
+  "live.uploadTipSize": "送信サイズ {size}",
+  "live.uploadTipDuration": "所要 {duration}",
+  "live.uploadTipSpeed": "平均 {speed}",
+  "capMetric.upload_bytes": "送信サイズ",
+  "ovMetric.upload_bytes": "送信サイズ",
+  "ovMetric.subLatestUpload": "直近のリクエスト容量",
+  "ovMetric.subUploadIdle": "次のリクエスト待機中",
+  "stepCol.upload_bytes.th": "送信サイズ",
+  "stepCol.upload_bytes.opt": "送信サイズ",
 });

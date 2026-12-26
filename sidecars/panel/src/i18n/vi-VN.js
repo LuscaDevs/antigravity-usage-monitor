@@ -2058,4 +2058,13 @@ export const I18N_MESSAGES_VI_VN = Object.freeze({
   'settings.str.consMonthlyBottomTokens': 'Token chân cột',
   'settings.str.consSafetyAlert': 'Nhãn cảnh báo',
   'settings.str.consSafetyBottomRow': 'Hàng chi tiết dưới',
+  'live.uploadTipSize': 'Dung lượng gửi {size}',
+  'live.uploadTipDuration': 'Thời gian {duration}',
+  'live.uploadTipSpeed': 'TB {speed}',
+  'capMetric.upload_bytes': 'Dung lượng gửi',
+  'ovMetric.upload_bytes': 'Dung lượng gửi',
+  'ovMetric.subLatestUpload': 'Yêu cầu gửi gần nhất',
+  'ovMetric.subUploadIdle': 'Chờ yêu cầu tiếp theo',
+  'stepCol.upload_bytes.th': 'Đã gửi',
+  'stepCol.upload_bytes.opt': 'Dung lượng gửi',
 });

@@ -7,6 +7,7 @@
 
 import { applyStageColorVars, h, patchAttr, patchClasses, patchText } from '../core/domPatch.js';
 import { formatCachePct, formatMetric, formatSpeedMetric, formatTokens, formatUsd, resolveMetricStageStyle } from '../core/formatters.js';
+import { formatLiveUploadBytes, formatLiveUploadTooltip } from '../domain/agentPresentation.js';
 import { resolveModelDisplayInfo } from '../domain/modelPresentation.js';
 import { formatStreamSpeedHoverTip, hasStepCacheDiagnosis, speedReasonText } from '../domain/stepDiagnostics.js';
 import { t } from '../i18n/index.js';
@@ -577,6 +578,39 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     },
   },
 
+  upload_bytes: {
+    key: 'upload_bytes',
+    thLabel: () => t('stepCol.upload_bytes.th'),
+    optLabel: () => t('stepCol.upload_bytes.opt'),
+    sigPart: (st) =>
+      `${st.uploadBytes || 0}:${st.uploadDurationMs || 0}:${st.uploadSpeedBps || 0}`,
+    sortValue: (st) => finiteSortNum(st?.uploadBytes, { allowZero: false }),
+    createCell: () => {
+      const valEl = h('span', { className: 'step-cell-metric tone-muted' });
+      const td = h('td', {}, [valEl]);
+      return { td, refs: { td, valEl } };
+    },
+    updateCell: (refs, st) => {
+      const bytes = Number(st?.uploadBytes || 0);
+      if (Number.isFinite(bytes) && bytes > 0) {
+        patchText(refs.valEl, formatLiveUploadBytes(bytes));
+        patchAttr(refs.valEl, 'class', 'step-cell-metric');
+        const tip = formatLiveUploadTooltip({
+          phase: 'done',
+          totalBytes: bytes,
+          uploadedBytes: bytes,
+          durationMs: Number(st?.uploadDurationMs || 0),
+          speedBytesPerSec: Number(st?.uploadSpeedBps || 0),
+        });
+        patchAttr(refs.td, 'title', tip || null);
+      } else {
+        patchText(refs.valEl, '—');
+        patchAttr(refs.valEl, 'class', 'step-cell-metric tone-muted');
+        patchAttr(refs.td, 'title', null);
+      }
+    },
+  },
+
   cost: {
     key: 'cost',
     thLabel: () => t('stepCol.cost.th'),
@@ -612,10 +646,22 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
 });
 
 export function getStepColumnOptions(
-  stepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT
+  stepTokenComboFormat = DEFAULT_CLIENT_STEP_TOKEN_COMBO_FORMAT,
+  { settings = null, selectedColumns = [] } = {}
 ) {
   const ctx = { stepTokenComboFormat };
-  return STEP_COLUMN_KEYS.map((key) => ({
+  const selectedSet = new Set(Array.isArray(selectedColumns) ? selectedColumns : []);
+  const allowUploadBytes =
+    !settings ||
+    Boolean(
+      settings.developerModeEnabled &&
+        settings.riskyFeaturesEnabled &&
+        settings.trackUploadProgress
+    ) ||
+    selectedSet.has('upload_bytes');
+  return STEP_COLUMN_KEYS.filter(
+    (key) => key !== 'upload_bytes' || allowUploadBytes
+  ).map((key) => ({
     value: key,
     label: STEP_COLUMN_REGISTRY[key].optLabel(ctx),
   }));

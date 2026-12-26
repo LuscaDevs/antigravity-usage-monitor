@@ -185,20 +185,86 @@ export function formatLiveActivityLabel(act, fallbackKey = 'live.thinking') {
   return baseLabel;
 }
 
-export function formatLiveUploadBytes(rawBytes) {
+export function formatLiveUploadBytes(rawBytes, { compact = false } = {}) {
   const bytes = Math.max(0, Number(rawBytes || 0));
   if (!Number.isFinite(bytes) || bytes < 1024) {
-    return `${Math.round(bytes)} B`;
+    return compact ? `${Math.round(bytes)}B` : `${Math.round(bytes)} B`;
   }
   if (bytes < 1024 * 1024) {
     const kb = bytes / 1024;
-    return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB`;
+    const num = kb >= 100 ? Math.round(kb) : kb.toFixed(1);
+    return compact ? `${num}K` : `${num} KB`;
   }
   if (bytes < 1024 * 1024 * 1024) {
     const mb = bytes / (1024 * 1024);
-    return `${mb >= 100 ? Math.round(mb) : mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
+    const num = mb >= 100 ? Math.round(mb) : mb.toFixed(mb >= 10 ? 1 : 2);
+    return compact ? `${num}M` : `${num} MB`;
   }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  const gb = (bytes / (1024 * 1024 * 1024)).toFixed(2);
+  return compact ? `${gb}G` : `${gb} GB`;
+}
+
+export function formatLiveUploadDurationSec(durationMs) {
+  const ms = Math.max(0, Number(durationMs || 0));
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  return sec >= 10 ? `${sec.toFixed(1)}s` : `${sec.toFixed(2).replace(/0$/, '')}s`;
+}
+
+export function formatLiveUploadBadge(upload, { compact = false } = {}) {
+  if (!upload || typeof upload !== 'object') return '';
+  const phase = String(upload.phase || 'done');
+  const uploaded = Math.max(0, Number(upload.uploadedBytes || 0));
+  const total = Math.max(0, Number(upload.totalBytes || 0));
+  if (phase === 'uploading') {
+    if (total > 0) {
+      const upStr = formatLiveUploadBytes(uploaded, { compact: true });
+      const totStr = formatLiveUploadBytes(total, { compact: true });
+      return compact ? `↑${upStr}/${totStr}` : `↑ ${upStr}/${totStr}`;
+    }
+    if (uploaded > 0) {
+      const upStr = formatLiveUploadBytes(uploaded, { compact });
+      return compact ? `↑${upStr}` : `↑ ${upStr}`;
+    }
+    return '';
+  }
+  const doneBytes = total || uploaded;
+  if (!(doneBytes > 0)) return '';
+  const sizeStr = formatLiveUploadBytes(doneBytes, { compact });
+  return compact ? `↑${sizeStr}` : `↑ ${sizeStr}`;
+}
+
+export function formatLiveUploadTooltip(upload) {
+  if (!upload || typeof upload !== 'object') return '';
+  const phase = String(upload.phase || 'done');
+  const uploaded = Math.max(0, Number(upload.uploadedBytes || 0));
+  const total = Math.max(0, Number(upload.totalBytes || 0));
+  const speed = Math.max(0, Number(upload.speedBytesPerSec || 0));
+  const durationMs = Math.max(0, Number(upload.durationMs || 0));
+  if (phase === 'uploading') {
+    const sizePart =
+      total > 0
+        ? `${formatLiveUploadBytes(uploaded)} / ${formatLiveUploadBytes(total)}`
+        : formatLiveUploadBytes(uploaded);
+    const speedPart = speed > 0 ? ` · ${formatLiveUploadBytes(speed)}/s` : '';
+    return `${t('live.act.uploading')} ${sizePart}${speedPart}`;
+  }
+  const doneBytes = total || uploaded;
+  if (!(doneBytes > 0)) return '';
+  const parts = [t('live.uploadTipSize', { size: formatLiveUploadBytes(doneBytes) })];
+  const durStr = formatLiveUploadDurationSec(durationMs);
+  if (durStr) parts.push(t('live.uploadTipDuration', { duration: durStr }));
+  if (speed > 0) parts.push(t('live.uploadTipSpeed', { speed: `${formatLiveUploadBytes(speed)}/s` }));
+  return parts.join(' · ');
+}
+
+export function getLatestUploadSignature(upload) {
+  if (!upload || typeof upload !== 'object') return '';
+  const uploaded = Math.floor(Number(upload.uploadedBytes || 0));
+  const total = Math.floor(Number(upload.totalBytes || 0));
+  if (!(uploaded > 0) && !(total > 0)) return '';
+  return `${upload.id || ''}:${upload.phase || ''}:${uploaded}:${total}:${Math.round(Number(upload.speedBytesPerSec || 0))}:${Math.floor(Number(upload.durationMs || 0))}`;
 }
 
 /**

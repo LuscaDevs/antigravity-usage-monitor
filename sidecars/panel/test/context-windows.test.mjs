@@ -2186,3 +2186,324 @@ test('PR #236 audit regressions: Dev Radar preserves trackUploadProgress, non-mu
     setI18nLanguage('zh-CN');
   }
 });
+
+test('Persistent upload request size: bounded history, step attribution, LiveActivity badge, Capsule/Metric gating & Step column', async () => {
+  const deepFreeze = (obj) => {
+    if (!obj || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
+    Object.freeze(obj);
+    for (const v of Object.values(obj)) deepFreeze(v);
+    return obj;
+  };
+  const {
+    applyActiveUploadsToRunningViews,
+    createCloudCodeUploadTracker,
+  } = await import('../backend/bridge/cloudcode-upload-tracker.mjs');
+  const { areExactDisplayStepsEqual, projectDisplayStep } = await import(
+    '../backend/telemetry/steps.mjs'
+  );
+  const { isEquivalentTelemetry } = await import('../src/store/telemetryReconcile.js');
+  const {
+    extractOverviewMetricSeries,
+    getCapsuleMetricOptions,
+    getOverviewMetricOptions,
+    resolveCapsuleMetricPresentation,
+    resolveOverviewMetricCell,
+  } = await import('../src/registries/metricRegistry.js');
+  const {
+    STEP_COLUMN_REGISTRY,
+    getStepColumnOptions,
+    sortStepsByColumn,
+  } = await import('../src/registries/stepColumnRegistry.js');
+
+  // 1. Tracker archives completed 2xx uploads, skips 4xx/5xx errors, enforces maxRecent, and supports bindCascadeId
+  let now = 1_700_000_000_000;
+  const tracker = createCloudCodeUploadTracker({
+    sampleIntervalMs: 0,
+    maxRecent: 2,
+    nowFn: () => now,
+  });
+
+  const cidMain = '11111111-2222-4333-8444-555555555555';
+  const cidSub = '22222222-3333-4444-8555-666666666666';
+
+  // Upload 1: unbound gzipped request -> bound via bindCascadeId -> completes on first response chunk
+  const h1 = tracker.startUpload({
+    contentLength: 2_540_000,
+    headers: { 'content-encoding': 'gzip' },
+  });
+  assert.equal(tracker.bindCascadeId(h1.id, cidMain), true);
+  now += 1300;
+  h1.onUpstreamResponseHeaders(200);
+  now += 200;
+  h1.onFirstResponseChunk();
+  assert.equal(tracker.getSnapshot().length, 0);
+  const rec1 = tracker.getRecentCompleted();
+  assert.equal(rec1.length, 1);
+  assert.equal(rec1[0].cascadeId, cidMain);
+  assert.equal(rec1[0].totalBytes, 2_540_000);
+  assert.equal(rec1[0].durationMs, 1300);
+  assert.ok(rec1[0].speedBytesPerSec > 1_900_000);
+
+  // Upload 2: HTTP 429 error must NOT be archived into recentCompleted
+  const hErr = tracker.startUpload({
+    contentLength: 500_000,
+    headers: { 'x-cascade-id': cidMain },
+  });
+  now += 300;
+  hErr.onUpstreamResponseHeaders(429);
+  assert.equal(tracker.getRecentCompleted().length, 1);
+
+  // Upload 3: subagent upload completes cleanly; Upload 4 evicts Upload 1 due to maxRecent=2
+  now += 10_000;
+  const hSub = tracker.startUpload({
+    contentLength: 640_000,
+    headers: { 'x-cascade-id': cidSub },
+  });
+  now += 400;
+  hSub.onUpstreamResponseHeaders(200);
+  hSub.finish();
+  assert.equal(tracker.getRecentCompleted().length, 2);
+
+  // 2. applyActiveUploadsToRunningViews keeps latestUpload during tool/responding phases & correlates to recentSteps
+  const toolAct = {
+    phase: 'tool',
+    actionKey: 'run_command',
+    label: '执行命令',
+    detail: 'npm test',
+    signature: 'tool:run_command',
+  };
+  const running = [
+    {
+      cascadeId: cidMain,
+      title: 'Upload Persistence Session',
+      isCurrentSelected: true,
+      isMainRunning: true,
+      subagentCount: 1,
+      runningSubagentCount: 1,
+      lastModifiedMs: now,
+      mainActivity: toolAct,
+      subagents: [
+        {
+          cascadeId: cidSub,
+          index: 1,
+          agentKind: 'subagent',
+          role: 'Sub Researcher',
+          isRunning: true,
+          stepCount: 2,
+          lastModifiedMs: now,
+          liveActivity: {
+            phase: 'thinking',
+            actionKey: 'thinking',
+            label: '思考中',
+            detail: 'Reading files',
+            signature: 'thinking:reading',
+          },
+        },
+      ],
+    },
+  ];
+  const stepMatchedMain = {
+    stepIndex: 12,
+    createdAtMs: 1_700_000_000_500,
+    totalDurationSec: 5.2,
+    agentCascadeId: cidMain,
+  };
+  const stepOldHistorical = {
+    stepIndex: 11,
+    createdAtMs: 1_699_990_000_000,
+    totalDurationSec: 3.0,
+    agentCascadeId: cidMain,
+  };
+  const stepMatchedSub = {
+    stepIndex: 3,
+    createdAtMs: 1_700_000_012_000,
+    totalDurationSec: 2.1,
+    agentCascadeId: cidSub,
+  };
+  const frozenActive = deepFreeze({
+    cascadeId: cidMain,
+    isRunning: true,
+    liveActivity: toolAct,
+    recentSteps: [stepMatchedMain, stepOldHistorical],
+    agents: [
+      {
+        agentId: 'main',
+        cascadeId: cidMain,
+        isMain: true,
+        isRunning: true,
+        liveActivity: toolAct,
+        recentSteps: [stepMatchedMain, stepOldHistorical],
+      },
+      {
+        agentId: cidSub,
+        cascadeId: cidSub,
+        isMain: false,
+        isRunning: true,
+        liveActivity: running[0].subagents[0].liveActivity,
+        recentSteps: [stepMatchedSub],
+      },
+    ],
+    aggregated: {
+      agentId: 'all',
+      isMain: false,
+      liveActivity: toolAct,
+    },
+  });
+
+  const overlaid = applyActiveUploadsToRunningViews(running, tracker.getHistory(), frozenActive);
+  assert.equal(running[0].mainActivity.actionKey, 'run_command', 'tool activity is NOT overwritten');
+  assert.equal(running[0].latestUpload.totalBytes, 2_540_000, 'running main keeps persistent latestUpload');
+  assert.equal(running[0].subagents[0].latestUpload.totalBytes, 640_000, 'running subagent keeps persistent latestUpload');
+  assert.equal(overlaid.latestUpload.totalBytes, 2_540_000);
+  assert.equal(overlaid.aggregated.latestUpload.totalBytes, 2_540_000);
+  assert.equal(overlaid.recentSteps[0].uploadBytes, 2_540_000, 'recent step correlated to upload');
+  assert.equal(overlaid.recentSteps[0].uploadDurationMs, 1300);
+  assert.equal(overlaid.recentSteps[1].uploadBytes, undefined, 'old historical step stays unattributed');
+  assert.equal(overlaid.agents[1].recentSteps[0].uploadBytes, 640_000, 'subagent step correlated to subagent upload');
+  assert.equal(frozenActive.recentSteps[0].uploadBytes, undefined, 'frozen source steps never mutated');
+
+  // Step projection & equality detect uploadBytes
+  const projectedWithUpload = projectDisplayStep(overlaid.recentSteps[0]);
+  const projectedWithoutUpload = projectDisplayStep(stepMatchedMain);
+  assert.equal(projectedWithUpload.uploadBytes, 2_540_000);
+  assert.equal(projectedWithoutUpload.uploadBytes, undefined);
+  assert.equal(areExactDisplayStepsEqual(projectedWithoutUpload, projectedWithUpload), false);
+  assert.equal(areExactDisplayStepsEqual(projectedWithUpload, overlaid.recentSteps[0]), true);
+
+  // telemetryReconcile detects latestUpload and uploadBytes changes
+  const telBase = { activeConversation: frozenActive, runningConversations: [] };
+  const telUpdated = { activeConversation: overlaid, runningConversations: running };
+  assert.equal(isEquivalentTelemetry(telBase, telUpdated), false);
+
+  // 3. Option gating & Capsule / Overview Metric / Step Column presentation
+  const settingsOff = {
+    developerModeEnabled: true,
+    riskyFeaturesEnabled: true,
+    trackUploadProgress: false,
+  };
+  const settingsOn = {
+    developerModeEnabled: true,
+    riskyFeaturesEnabled: true,
+    trackUploadProgress: true,
+  };
+  assert.equal(
+    getCapsuleMetricOptions({ settings: settingsOff, includeUploadBytes: true }).some(
+      (o) => o.value === 'upload_bytes'
+    ),
+    false,
+    'upload_bytes hidden in capsule picker when trackUploadProgress is OFF'
+  );
+  assert.equal(
+    getCapsuleMetricOptions({ settings: settingsOn, includeUploadBytes: true }).some(
+      (o) => o.value === 'upload_bytes'
+    ),
+    true,
+    'upload_bytes unlocked in capsule picker when trackUploadProgress is ON'
+  );
+  assert.equal(
+    getOverviewMetricOptions({ settings: settingsOff }).some((o) => o.value === 'upload_bytes'),
+    false
+  );
+  assert.equal(
+    getOverviewMetricOptions({ settings: settingsOn }).some((o) => o.value === 'upload_bytes'),
+    true
+  );
+  assert.equal(
+    getStepColumnOptions('context:in:cache', { settings: settingsOff }).some(
+      (o) => o.value === 'upload_bytes'
+    ),
+    false
+  );
+  assert.equal(
+    getStepColumnOptions('context:in:cache', { settings: settingsOn }).some(
+      (o) => o.value === 'upload_bytes'
+    ),
+    true
+  );
+
+  // Capsule live presentation
+  const capOff = resolveCapsuleMetricPresentation(
+    'upload_bytes',
+    { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOff },
+    50
+  );
+  assert.equal(capOff.hidden, true, 'live capsule hides upload_bytes when feature disabled');
+  const capOn = resolveCapsuleMetricPresentation(
+    'upload_bytes',
+    { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOn },
+    50
+  );
+  assert.equal(capOn.hidden, false);
+  assert.match(capOn.text, /↑\s*2\.42 MB/);
+
+  // Overview metric card & sparkline series
+  const ovCell = resolveOverviewMetricCell('upload_bytes', {
+    active: overlaid,
+    settings: settingsOn,
+  });
+  assert.equal(ovCell.valueText, '2.42 MB');
+  assert.match(ovCell.subText, /1\.3s/);
+  assert.deepEqual(extractOverviewMetricSeries('upload_bytes', overlaid.recentSteps), [2_540_000]);
+
+  // Step column rendering & sorting
+  const sortedDesc = sortStepsByColumn(
+    [stepOldHistorical, overlaid.recentSteps[0], overlaid.agents[1].recentSteps[0]],
+    'upload_bytes',
+    'desc'
+  );
+  assert.equal(sortedDesc[0].uploadBytes, 2_540_000);
+  assert.equal(sortedDesc[1].uploadBytes, 640_000);
+  assert.equal(sortedDesc[2].uploadBytes, undefined, 'steps without uploadBytes sort last');
+
+  // 4. LiveActivityWidget renders persistent main & subagent upload badges during non-upload phases
+  const { document } = createMockDom();
+  const origDocument = globalThis.document;
+  const origWindow = globalThis.window;
+  globalThis.document = document;
+  globalThis.window = {
+    location: { origin: 'http://127.0.0.1:41234', href: 'http://127.0.0.1:41234/' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    const { LiveActivityWidget } = await import('../src/components/widgets/LiveActivityWidget.js');
+    setI18nLanguage('zh-CN');
+    const widget = LiveActivityWidget({
+      mode: 'overview',
+      defaultExpandRunningSubs: true,
+    });
+    widget.refs.update({
+      data: {
+        settings: settingsOn,
+        runningConversations: running,
+        activeConversation: overlaid,
+      },
+    });
+    const mainBadge = widget.el.querySelector('.live-upload-badge');
+    assert.ok(mainBadge && !mainBadge.hasAttribute('hidden'), 'main running card keeps upload badge visible during tool execution');
+    assert.match(mainBadge.textContent, /↑\s*2\.42 MB/);
+    assert.equal(mainBadge.classList.contains('is-uploading'), false);
+
+    const subBadge = widget.el.querySelector('.live-sub-upload');
+    assert.ok(subBadge && !subBadge.hasAttribute('hidden'), 'running subagent keeps upload badge visible during thinking');
+    assert.match(subBadge.textContent, /↑\s*625 KB/);
+
+    // Step column DOM rendering
+    const cell1 = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
+    STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cell1.refs, overlaid.recentSteps[0], {});
+    assert.equal(cell1.refs.valEl.textContent, '2.42 MB');
+    assert.equal(cell1.refs.valEl.classList.contains('tone-muted'), false);
+    const cellOld = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
+    STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cellOld.refs, stepOldHistorical, {});
+    assert.equal(cellOld.refs.valEl.textContent, '—');
+    assert.equal(cellOld.refs.valEl.classList.contains('tone-muted'), true);
+
+    widget.destroy();
+  } finally {
+    tracker.clear();
+    assert.equal(tracker.getRecentCompleted().length, 0, 'tracker.clear resets recent history');
+    globalThis.document = origDocument;
+    globalThis.window = origWindow;
+    setI18nLanguage('zh-CN');
+  }
+});

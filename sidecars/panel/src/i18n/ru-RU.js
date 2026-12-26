@@ -2058,4 +2058,13 @@ export const I18N_MESSAGES_RU_RU = Object.freeze({
   'settings.str.consMonthlyBottomTokens': 'Токены снизу',
   'settings.str.consSafetyAlert': 'Метка тревоги',
   'settings.str.consSafetyBottomRow': 'Нижняя строка разбивки',
+  'live.uploadTipSize': 'Размер запроса {size}',
+  'live.uploadTipDuration': 'Время {duration}',
+  'live.uploadTipSpeed': 'Сред. {speed}',
+  'capMetric.upload_bytes': 'Размер запроса',
+  'ovMetric.upload_bytes': 'Размер запроса',
+  'ovMetric.subLatestUpload': 'Последний отправленный запрос',
+  'ovMetric.subUploadIdle': 'Ожидание следующего запроса',
+  'stepCol.upload_bytes.th': 'Запрос',
+  'stepCol.upload_bytes.opt': 'Размер запроса',
 });

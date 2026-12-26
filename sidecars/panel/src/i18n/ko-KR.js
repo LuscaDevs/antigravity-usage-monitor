@@ -2009,4 +2009,13 @@ export const I18N_MESSAGES_KO_KR = Object.freeze({
   "settings.str.consMonthlyBottomTokens": "하단 토큰 표시",
   "settings.str.consSafetyAlert": "경고 배지",
   "settings.str.consSafetyBottomRow": "하단 세부 행",
+  "live.uploadTipSize": "요청 크기 {size}",
+  "live.uploadTipDuration": "소요 {duration}",
+  "live.uploadTipSpeed": "평균 {speed}",
+  "capMetric.upload_bytes": "요청 크기",
+  "ovMetric.upload_bytes": "요청 크기",
+  "ovMetric.subLatestUpload": "최근 업로드 요청",
+  "ovMetric.subUploadIdle": "다음 요청 대기 중",
+  "stepCol.upload_bytes.th": "요청 크기",
+  "stepCol.upload_bytes.opt": "요청 크기",
 });

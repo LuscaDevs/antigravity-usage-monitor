@@ -2059,4 +2059,13 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'settings.str.consMonthlyBottomTokens': '柱底 Token 标签',
   'settings.str.consSafetyAlert': '状态告警徽章',
   'settings.str.consSafetyBottomRow': '下排三分类明细行',
+  'live.uploadTipSize': '请求体积 {size}',
+  'live.uploadTipDuration': '耗时 {duration}',
+  'live.uploadTipSpeed': '均速 {speed}',
+  'capMetric.upload_bytes': '请求体积',
+  'ovMetric.upload_bytes': '请求体积',
+  'ovMetric.subLatestUpload': '最近上传请求',
+  'ovMetric.subUploadIdle': '等待下一次请求',
+  'stepCol.upload_bytes.th': '请求体积',
+  'stepCol.upload_bytes.opt': '请求体积',
 });
