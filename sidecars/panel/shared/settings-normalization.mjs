@@ -108,6 +108,7 @@ export const TOPBAR_SLOT_KEYS = Object.freeze([
   'cache_hit',
   'cache_ttl',
   'upload_bytes',
+  'upload_speed',
   'session_tokens',
   'quota_auto',
   'quota_current',
@@ -187,6 +188,7 @@ export const OVERVIEW_METRIC_KEYS = Object.freeze([
   'context_usage',
   'quota_tightest',
   'upload_bytes',
+  'upload_speed',
 ]);
 
 export const DEFAULT_OVERVIEW_METRICS = Object.freeze([
@@ -206,6 +208,7 @@ export const STEP_TABLE_COLUMN_KEYS = Object.freeze([
   'ttft',
   'duration',
   'upload_bytes',
+  'upload_speed',
   'tokens_combo',
   'tokens_io_cache',
   'tokens_custom',

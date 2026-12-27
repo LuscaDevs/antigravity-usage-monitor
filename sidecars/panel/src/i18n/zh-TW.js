@@ -2018,4 +2018,9 @@ export const I18N_MESSAGES_ZH_TW = Object.freeze({
   "ovMetric.subUploadIdle": "等待下一次請求",
   "stepCol.upload_bytes.th": "請求體積",
   "stepCol.upload_bytes.opt": "請求體積",
+  "capMetric.upload_speed": "上傳速度",
+  "ovMetric.upload_speed": "上傳速度",
+  "ovMetric.subLatestUploadSpeed": "最近上傳速度",
+  "stepCol.upload_speed.th": "上傳速度",
+  "stepCol.upload_speed.opt": "上傳速度",
 });

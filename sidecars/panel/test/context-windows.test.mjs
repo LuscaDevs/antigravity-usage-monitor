@@ -2388,10 +2388,10 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
   };
   assert.equal(
     getCapsuleMetricOptions({ settings: settingsOff, includeUploadBytes: true }).some(
-      (o) => o.value === 'upload_bytes'
+      (o) => o.value === 'upload_bytes' || o.value === 'upload_speed'
     ),
     false,
-    'upload_bytes hidden in capsule picker when trackUploadProgress is OFF'
+    'upload_bytes and upload_speed hidden in capsule picker when trackUploadProgress is OFF'
   );
   assert.equal(
     getCapsuleMetricOptions({ settings: settingsOn, includeUploadBytes: true }).some(
@@ -2401,7 +2401,16 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     'upload_bytes unlocked in capsule picker when trackUploadProgress is ON'
   );
   assert.equal(
-    getOverviewMetricOptions({ settings: settingsOff }).some((o) => o.value === 'upload_bytes'),
+    getCapsuleMetricOptions({ settings: settingsOn, includeUploadBytes: true }).some(
+      (o) => o.value === 'upload_speed'
+    ),
+    true,
+    'upload_speed unlocked in capsule picker when trackUploadProgress is ON'
+  );
+  assert.equal(
+    getOverviewMetricOptions({ settings: settingsOff }).some(
+      (o) => o.value === 'upload_bytes' || o.value === 'upload_speed'
+    ),
     false
   );
   assert.equal(
@@ -2409,8 +2418,12 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     true
   );
   assert.equal(
+    getOverviewMetricOptions({ settings: settingsOn }).some((o) => o.value === 'upload_speed'),
+    true
+  );
+  assert.equal(
     getStepColumnOptions('context:in:cache', { settings: settingsOff }).some(
-      (o) => o.value === 'upload_bytes'
+      (o) => o.value === 'upload_bytes' || o.value === 'upload_speed'
     ),
     false
   );
@@ -2420,32 +2433,61 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     ),
     true
   );
+  assert.equal(
+    getStepColumnOptions('context:in:cache', { settings: settingsOn }).some(
+      (o) => o.value === 'upload_speed'
+    ),
+    true
+  );
 
-  // Capsule live presentation
+  // Capsule live presentation (size & speed strictly decoupled)
   const capOff = resolveCapsuleMetricPresentation(
     'upload_bytes',
     { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOff },
     50
   );
   assert.equal(capOff.hidden, true, 'live capsule hides upload_bytes when feature disabled');
+  const capSpeedOff = resolveCapsuleMetricPresentation(
+    'upload_speed',
+    { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOff },
+    50
+  );
+  assert.equal(capSpeedOff.hidden, true, 'live capsule hides upload_speed when feature disabled');
   const capOn = resolveCapsuleMetricPresentation(
     'upload_bytes',
     { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOn },
     50
   );
   assert.equal(capOn.hidden, false);
-  assert.match(capOn.text, /↑\s*2\.42 MB/);
+  assert.match(capOn.text, /^↑\s*2\.42 MB$/);
+  const capSpeedOn = resolveCapsuleMetricPresentation(
+    'upload_speed',
+    { hasTelemetry: true, latestUpload: overlaid.latestUpload, settings: settingsOn },
+    50
+  );
+  assert.equal(capSpeedOn.hidden, false);
+  assert.match(capSpeedOn.text, /^↑\s*1\.\d+ MB\/s$/);
 
-  // Overview metric card & sparkline series
+  // Overview metric cards & sparkline series (size & speed independent)
   const ovCell = resolveOverviewMetricCell('upload_bytes', {
     active: overlaid,
     settings: settingsOn,
   });
   assert.equal(ovCell.valueText, '2.42 MB');
-  assert.match(ovCell.subText, /1\.3s/);
+  assert.equal(ovCell.subText, '1.3s');
   assert.deepEqual(extractOverviewMetricSeries('upload_bytes', overlaid.recentSteps), [2_540_000]);
 
-  // Step column rendering & sorting
+  const ovSpeedCell = resolveOverviewMetricCell('upload_speed', {
+    active: overlaid,
+    settings: settingsOn,
+  });
+  assert.match(ovSpeedCell.valueText, /^1\.\d+ MB\/s$/);
+  assert.equal(ovSpeedCell.subText, '1.3s');
+  assert.deepEqual(extractOverviewMetricSeries('upload_speed', overlaid.recentSteps), [
+    overlaid.recentSteps[0].uploadSpeedBps,
+  ]);
+
+  // Step column rendering & sorting (upload_bytes & upload_speed decoupled)
   const sortedDesc = sortStepsByColumn(
     [stepOldHistorical, overlaid.recentSteps[0], overlaid.agents[1].recentSteps[0]],
     'upload_bytes',
@@ -2454,6 +2496,14 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
   assert.equal(sortedDesc[0].uploadBytes, 2_540_000);
   assert.equal(sortedDesc[1].uploadBytes, 640_000);
   assert.equal(sortedDesc[2].uploadBytes, undefined, 'steps without uploadBytes sort last');
+  const sortedSpeedDesc = sortStepsByColumn(
+    [stepOldHistorical, overlaid.agents[1].recentSteps[0], overlaid.recentSteps[0]],
+    'upload_speed',
+    'desc'
+  );
+  assert.equal(sortedSpeedDesc[0].uploadSpeedBps, overlaid.recentSteps[0].uploadSpeedBps);
+  assert.equal(sortedSpeedDesc[1].uploadSpeedBps, overlaid.agents[1].recentSteps[0].uploadSpeedBps);
+  assert.equal(sortedSpeedDesc[2].uploadSpeedBps, undefined, 'steps without uploadSpeedBps sort last');
 
   // 4. LiveActivityWidget renders persistent main & subagent upload badges during non-upload phases
   const { document } = createMockDom();
@@ -2488,15 +2538,24 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     assert.ok(subBadge && !subBadge.hasAttribute('hidden'), 'running subagent keeps upload badge visible during thinking');
     assert.match(subBadge.textContent, /↑\s*625 KB/);
 
-    // Step column DOM rendering shows both upload size and speed
+    // Step column DOM rendering strictly decouples upload_bytes (size only) and upload_speed (speed only)
     const cell1 = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
     STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cell1.refs, overlaid.recentSteps[0], {});
-    assert.match(cell1.refs.valEl.textContent, /^2\.42 MB\s*·\s*1\.\d+ MB\/s$/);
+    assert.equal(cell1.refs.valEl.textContent, '2.42 MB');
     assert.equal(cell1.refs.valEl.classList.contains('tone-muted'), false);
     const cellOld = STEP_COLUMN_REGISTRY.upload_bytes.createCell();
     STEP_COLUMN_REGISTRY.upload_bytes.updateCell(cellOld.refs, stepOldHistorical, {});
     assert.equal(cellOld.refs.valEl.textContent, '—');
     assert.equal(cellOld.refs.valEl.classList.contains('tone-muted'), true);
+
+    const speedCell1 = STEP_COLUMN_REGISTRY.upload_speed.createCell();
+    STEP_COLUMN_REGISTRY.upload_speed.updateCell(speedCell1.refs, overlaid.recentSteps[0], {});
+    assert.match(speedCell1.refs.valEl.textContent, /^1\.\d+ MB\/s$/);
+    assert.equal(speedCell1.refs.valEl.classList.contains('tone-muted'), false);
+    const speedCellOld = STEP_COLUMN_REGISTRY.upload_speed.createCell();
+    STEP_COLUMN_REGISTRY.upload_speed.updateCell(speedCellOld.refs, stepOldHistorical, {});
+    assert.equal(speedCellOld.refs.valEl.textContent, '—');
+    assert.equal(speedCellOld.refs.valEl.classList.contains('tone-muted'), true);
 
     widget.destroy();
   } finally {

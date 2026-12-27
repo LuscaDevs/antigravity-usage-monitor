@@ -2018,4 +2018,9 @@ export const I18N_MESSAGES_KO_KR = Object.freeze({
   "ovMetric.subUploadIdle": "다음 요청 대기 중",
   "stepCol.upload_bytes.th": "요청 크기",
   "stepCol.upload_bytes.opt": "요청 크기",
+  "capMetric.upload_speed": "업로드 속도",
+  "ovMetric.upload_speed": "업로드 속도",
+  "ovMetric.subLatestUploadSpeed": "최근 업로드 속도",
+  "stepCol.upload_speed.th": "업로드 속도",
+  "stepCol.upload_speed.opt": "업로드 속도",
 });

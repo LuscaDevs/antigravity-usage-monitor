@@ -2067,4 +2067,9 @@ export const I18N_MESSAGES_RU_RU = Object.freeze({
   'ovMetric.subUploadIdle': 'Ожидание следующего запроса',
   'stepCol.upload_bytes.th': 'Запрос',
   'stepCol.upload_bytes.opt': 'Размер запроса',
+  "capMetric.upload_speed": "Скорость отправки",
+  "ovMetric.upload_speed": "Скорость отправки",
+  "ovMetric.subLatestUploadSpeed": "Последняя скорость отправки",
+  "stepCol.upload_speed.th": "Отправка",
+  "stepCol.upload_speed.opt": "Скорость отправки",
 });

@@ -241,15 +241,16 @@ export function formatLiveUploadBadge(upload, { compact = false, includeSpeed = 
   return `${base}${speedSuffix}`;
 }
 
-export function formatStepUploadCellText(rawBytes, rawSpeedBps = 0) {
+export function formatLiveUploadSpeed(rawSpeedBps, { compact = false } = {}) {
+  const speed = Number(rawSpeedBps || 0);
+  if (!Number.isFinite(speed) || !(speed > 0)) return '';
+  return `${formatLiveUploadBytes(speed, { compact })}/s`;
+}
+
+export function formatStepUploadCellText(rawBytes) {
   const bytes = Number(rawBytes || 0);
   if (!Number.isFinite(bytes) || !(bytes > 0)) return '';
-  const sizeStr = formatLiveUploadBytes(bytes);
-  const speed = Number(rawSpeedBps || 0);
-  if (Number.isFinite(speed) && speed > 0) {
-    return `${sizeStr} · ${formatLiveUploadBytes(speed)}/s`;
-  }
-  return sizeStr;
+  return formatLiveUploadBytes(bytes);
 }
 
 export function formatLiveUploadTooltip(upload) {

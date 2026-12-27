@@ -2018,4 +2018,9 @@ export const I18N_MESSAGES_JA_JP = Object.freeze({
   "ovMetric.subUploadIdle": "次のリクエスト待機中",
   "stepCol.upload_bytes.th": "送信サイズ",
   "stepCol.upload_bytes.opt": "送信サイズ",
+  "capMetric.upload_speed": "送信速度",
+  "ovMetric.upload_speed": "送信速度",
+  "ovMetric.subLatestUploadSpeed": "直近の送信速度",
+  "stepCol.upload_speed.th": "送信速度",
+  "stepCol.upload_speed.opt": "送信速度",
 });

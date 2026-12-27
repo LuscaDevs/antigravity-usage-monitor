@@ -28,18 +28,16 @@ export function buildStructurePreviewTelemetry(
     ...(baseSettings && typeof baseSettings === 'object' ? baseSettings : {}),
     ...draftOverrides,
   };
+  const hasUploadKey = (list) =>
+    Array.isArray(list) && (list.includes('upload_bytes') || list.includes('upload_speed'));
   const showMockUploadTelemetry = Boolean(
     (mergedSettings.developerModeEnabled &&
       mergedSettings.riskyFeaturesEnabled &&
       mergedSettings.trackUploadProgress) ||
-      (Array.isArray(mergedSettings.topbarCapsuleSlots) &&
-        mergedSettings.topbarCapsuleSlots.includes('upload_bytes')) ||
-      (Array.isArray(mergedSettings.overviewMetrics) &&
-        mergedSettings.overviewMetrics.includes('upload_bytes')) ||
-      (Array.isArray(mergedSettings.hoverMetrics) &&
-        mergedSettings.hoverMetrics.includes('upload_bytes')) ||
-      (Array.isArray(mergedSettings.stepTableColumns) &&
-        mergedSettings.stepTableColumns.includes('upload_bytes'))
+      hasUploadKey(mergedSettings.topbarCapsuleSlots) ||
+      hasUploadKey(mergedSettings.overviewMetrics) ||
+      hasUploadKey(mergedSettings.hoverMetrics) ||
+      hasUploadKey(mergedSettings.stepTableColumns)
   );
   const mockLatestUpload = showMockUploadTelemetry
     ? {

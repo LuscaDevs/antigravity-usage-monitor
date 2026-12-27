@@ -2068,4 +2068,9 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'ovMetric.subUploadIdle': '等待下一次请求',
   'stepCol.upload_bytes.th': '请求体积',
   'stepCol.upload_bytes.opt': '请求体积',
+  "capMetric.upload_speed": "上传速度",
+  "ovMetric.upload_speed": "上传速度",
+  "ovMetric.subLatestUploadSpeed": "最近上传速度",
+  "stepCol.upload_speed.th": "上传速度",
+  "stepCol.upload_speed.opt": "上传速度",
 });

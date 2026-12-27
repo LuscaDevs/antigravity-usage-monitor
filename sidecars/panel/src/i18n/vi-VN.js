@@ -2067,4 +2067,9 @@ export const I18N_MESSAGES_VI_VN = Object.freeze({
   'ovMetric.subUploadIdle': 'Chờ yêu cầu tiếp theo',
   'stepCol.upload_bytes.th': 'Đã gửi',
   'stepCol.upload_bytes.opt': 'Dung lượng gửi',
+  "capMetric.upload_speed": "Tốc độ gửi",
+  "ovMetric.upload_speed": "Tốc độ gửi",
+  "ovMetric.subLatestUploadSpeed": "Tốc độ gửi gần nhất",
+  "stepCol.upload_speed.th": "Tốc độ gửi",
+  "stepCol.upload_speed.opt": "Tốc độ gửi",
 });

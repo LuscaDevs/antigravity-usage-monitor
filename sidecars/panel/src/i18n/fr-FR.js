@@ -2018,4 +2018,9 @@ export const I18N_MESSAGES_FR_FR = Object.freeze({
   "ovMetric.subUploadIdle": "En attente de requête",
   "stepCol.upload_bytes.th": "Envoi",
   "stepCol.upload_bytes.opt": "Taille d'envoi",
+  "capMetric.upload_speed": "Débit d'envoi",
+  "ovMetric.upload_speed": "Débit d'envoi",
+  "ovMetric.subLatestUploadSpeed": "Dernier débit d'envoi",
+  "stepCol.upload_speed.th": "Débit",
+  "stepCol.upload_speed.opt": "Débit d'envoi",
 });

@@ -2067,4 +2067,9 @@ export const I18N_MESSAGES_IT_IT = Object.freeze({
   'ovMetric.subUploadIdle': 'In attesa di richiesta',
   'stepCol.upload_bytes.th': 'Invio',
   'stepCol.upload_bytes.opt': 'Dimensione invio',
+  "capMetric.upload_speed": "Velocità invio",
+  "ovMetric.upload_speed": "Velocità invio",
+  "ovMetric.subLatestUploadSpeed": "Ultima velocità invio",
+  "stepCol.upload_speed.th": "Vel. invio",
+  "stepCol.upload_speed.opt": "Velocità invio",
 });
