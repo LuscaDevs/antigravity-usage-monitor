@@ -352,8 +352,9 @@
   bottom: 0;
 }
 
-.turn-rail.is-cap::after,
-.turn-rail.is-origin::after {
+.turn-rail:not(.is-branch).is-cap::after,
+.turn-rail:not(.is-branch).is-origin::after,
+.turn-rail:not(.is-branch).has-up.has-down::after {
   content: '';
   box-sizing: border-box;
   position: absolute;
@@ -363,22 +364,25 @@
   border-radius: var(--radius-pill);
 }
 
-.turn-rail.is-cap::after {
+.turn-rail:not(.is-branch).has-up.has-down:not(.is-origin):not(.is-cap)::after {
+  width: 4.5px;
+  height: 4.5px;
+  background: var(--rail-dot);
+  box-shadow: 0 0 0 1.25px var(--surface-panel);
+}
+
+.turn-rail:not(.is-branch).is-cap::after {
   width: 7px;
-  height: 2px;
+  height: 2.5px;
   background: var(--rail-dot);
 }
 
-.turn-rail.is-origin::after {
-  width: 6px;
-  height: 6px;
+.turn-rail:not(.is-branch).is-origin::after {
+  width: 7px;
+  height: 7px;
   background: var(--surface-panel);
-  border: 1.5px solid var(--rail-dot);
+  border: 1.8px solid var(--rail-dot);
   box-shadow: 0 0 0 1px var(--surface-panel);
-}
-
-.turn-rail.is-latest.is-origin::after {
-  background: var(--rail-dot);
 }
 
 /* 多代理 Git Graph 轻分支导轨（按行自适应轨距，紧凑 9px 轨距不挤占后续列） */

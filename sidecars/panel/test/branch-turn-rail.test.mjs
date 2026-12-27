@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -208,8 +208,9 @@ test('StepTableWidget renders SVG multi-lane branch rail, hover tips, debounced 
   const table = StepTableWidget({ standalone: true, disableVirtualization: true });
   t.after(() => table.destroy());
 
-  // 1. Single-agent session keeps classic single rail without branch rail classes or SVG
+  // 1. Single-agent session keeps classic single rail with top cap, intermediate dot, and hollow origin ring
   const singleSteps = [
+    makeStep({ stepIndex: 3, createdAtMs: 1795600020000 }),
     makeStep({ stepIndex: 2, createdAtMs: 1795600010000 }),
     makeStep({ stepIndex: 1, createdAtMs: 1795600000000, isTurnStart: true, isRootTurnStart: true }),
   ];
@@ -222,8 +223,24 @@ test('StepTableWidget renders SVG multi-lane branch rail, hover tips, debounced 
   assert.equal(table.refs.stepsTableEl.classList.contains('has-turn-rail'), true);
   assert.equal(table.refs.stepsTableEl.classList.contains('has-branch-rail'), false);
   const singleRail = table.refs.stepsTbody.children[0].querySelector('.turn-rail');
+  const singleMidRail = table.refs.stepsTbody.children[1].querySelector('.turn-rail');
+  const singleStartRail = table.refs.stepsTbody.children[2].querySelector('.turn-rail');
   assert.equal(singleRail.classList.contains('is-branch'), false);
   assert.equal(singleRail.firstChild, null);
+  assert.equal(singleRail.classList.contains('is-cap'), true);
+  assert.equal(singleRail.classList.contains('has-down'), true);
+  assert.equal(singleMidRail.classList.contains('has-up'), true);
+  assert.equal(singleMidRail.classList.contains('has-down'), true);
+  assert.equal(singleMidRail.classList.contains('is-cap'), false);
+  assert.equal(singleMidRail.classList.contains('is-origin'), false);
+  assert.equal(singleStartRail.classList.contains('is-origin'), true);
+  assert.equal(singleStartRail.classList.contains('has-up'), true);
+  const tablesCss = readFileSync(new URL('../src/styles/views-tables.css', import.meta.url), 'utf8');
+  assert.match(
+    tablesCss,
+    /\.turn-rail:not\(\.is-branch\)\.has-up\.has-down:not\(\.is-origin\):not\(\.is-cap\)::after\s*\{[^}]*width:\s*4\.5px;[^}]*height:\s*4\.5px;/,
+    'Single-agent intermediate rail steps must render unified 4.5px dot without leaking onto branch rails'
+  );
   const singleFirstTd = table.refs.stepsTbody.children[0].children[0];
   const singleStepText = singleFirstTd.children[singleFirstTd.children.length - 1];
   singleFirstTd.onmouseenter({ target: singleStepText });
