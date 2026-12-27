@@ -35,6 +35,7 @@ import {
   canonicalizeCcProxyRules,
   cloneBoundedUpstreamModelsCatalog,
   createCloudCodeUploadTracker,
+  createUploadHistoryPersister,
   decompressCcProxyBody,
   extractPassivePolicySnapshotPatch,
   extractSanitizedGenerateRequestSummary,
@@ -207,7 +208,16 @@ export function createCloudCodeProxyController({
   let activeObserveEnabled = false;
   let activeBlockTelemetry = false;
   let activeTrackUploadProgress = false;
-  const uploadTracker = createCloudCodeUploadTracker();
+  const uploadHistoryPersister = createUploadHistoryPersister({
+    stateFilePath,
+    loadJsonFn,
+    saveJsonFn,
+  });
+  const uploadTracker = createCloudCodeUploadTracker({
+    initialRecent: uploadHistoryPersister.loadInitial(),
+    onHistoryChange: uploadHistoryPersister.schedule,
+  });
+  uploadHistoryPersister.bindGetter(() => uploadTracker.getRecentCompleted());
   let upstreamDefaults = {};
   let upstreamRawCatalog = null;
   let upstreamRawCapturedAtMs = 0;
@@ -511,8 +521,9 @@ export function createCloudCodeProxyController({
     destroyActiveUpstreamAgent();
   }
 
-  async function closeProxyServer() {
-    uploadTracker.clear();
+  async function closeProxyServer({ keepRecentHistory = false } = {}) {
+    uploadHistoryPersister.flush();
+    uploadTracker.clear({ keepRecent: keepRecentHistory });
     destroyActiveUpstreamAgent();
     const srv = server;
     server = null;
@@ -924,6 +935,7 @@ export function createCloudCodeProxyController({
       activeObserveEnabled = false;
       activeBlockTelemetry = false;
       activeTrackUploadProgress = false;
+      uploadHistoryPersister.flush();
       uploadTracker.clear();
       lastFailedSig = '';
       lastErrorAtMs = 0;
@@ -1004,7 +1016,7 @@ export function createCloudCodeProxyController({
       lastErrorAtMs = Date.now();
       if (!lsSwitched) {
         persistProxyStateSnapshot(false);
-        await closeProxyServer();
+        await closeProxyServer({ keepRecentHistory: true });
       }
       status = buildStatusSnapshot({
         state: 'error',
@@ -1035,6 +1047,7 @@ export function createCloudCodeProxyController({
         activeObserveEnabled = false;
         activeBlockTelemetry = false;
         activeTrackUploadProgress = false;
+        uploadHistoryPersister.flush();
         uploadTracker.clear();
         lastFailedSig = '';
         lastErrorAtMs = 0;

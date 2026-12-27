@@ -848,6 +848,7 @@ export function isEquivalentTelemetry(prev, next) {
         bs?.cacheDiagnosisSig !== as?.cacheDiagnosisSig ||
         bs?.uploadBytes !== as?.uploadBytes ||
         bs?.uploadDurationMs !== as?.uploadDurationMs ||
+        bs?.uploadSpeedBps !== as?.uploadSpeedBps ||
         bs?.turnIndex !== as?.turnIndex ||
         bs?.rootTurnIndex !== as?.rootTurnIndex ||
         bs?.isTurnStart !== as?.isTurnStart ||
@@ -916,6 +917,7 @@ export function isEquivalentTelemetry(prev, next) {
       before.cacheDiagnosisSig !== after.cacheDiagnosisSig ||
       before.uploadBytes !== after.uploadBytes ||
       before.uploadDurationMs !== after.uploadDurationMs ||
+      before.uploadSpeedBps !== after.uploadSpeedBps ||
       before.turnIndex !== after.turnIndex ||
       before.rootTurnIndex !== after.rootTurnIndex ||
       before.isTurnStart !== after.isTurnStart ||

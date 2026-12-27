@@ -2197,7 +2197,7 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
   const {
     applyActiveUploadsToRunningViews,
     createCloudCodeUploadTracker,
-  } = await import('../backend/bridge/cloudcode-upload-tracker.mjs');
+  } = await import('../backend/bridge/cloudcode-proxy.mjs');
   const { areExactDisplayStepsEqual, projectDisplayStep } = await import(
     '../backend/telemetry/steps.mjs'
   );
@@ -2777,5 +2777,365 @@ test('Persistent upload request size: bounded history, step attribution, LiveAct
     }),
     true,
     'reasserts SetCloudCodeURL after prolonged traffic silence past LS 3-min window'
+  );
+});
+
+test('Upload attribution hardening: flagship safety-keyword non-drop, forward step span, parallel rescue, disk persistence, fast-scope overlay & speed reconcile', async () => {
+  const zlibMod = await import('node:zlib');
+  const { isAuxiliarySafetyMonitorUpload } = await import('../backend/bridge/cloudcode-upload-tracker.mjs');
+  const { isEquivalentTelemetry } = await import('../src/store/telemetryReconcile.js');
+
+  // 1. Flagship model & body-only mentions of safety monitor keywords must NEVER be dropped as auxiliary
+  assert.equal(
+    isAuxiliarySafetyMonitorUpload({
+      model: 'gemini-4-neon',
+      headText: '{"model":"gemini-4-neon","request":{"contents":[{"parts":[{"text":"severe_internal_risks_agy sir_flash_lite LLM Monitor agy_tool_safety"}]}]}}',
+      bytes: 180_000,
+    }),
+    false,
+    'flagship gemini-4-neon discussing safety monitor terms is never dropped'
+  );
+  assert.equal(
+    isAuxiliarySafetyMonitorUpload({
+      model: '',
+      headText: '{"request":{"contents":[{"parts":[{"text":"severe_internal_risks_agy sir_flash_lite LLM Monitor"}]}]}}',
+      bytes: 12_000,
+    }),
+    false,
+    'unknown model with safety keywords only inside contents is not dropped'
+  );
+  assert.equal(
+    isAuxiliarySafetyMonitorUpload({
+      model: 'gemini-2.5-flash-lite',
+      headText: '{"model":"gemini-2.5-flash-lite","request":{"contents":[{"parts":[{"text":"checking sir_flash_lite logs"}]}]}}',
+      bytes: 18_000,
+    }),
+    false,
+    'user flash-lite subagent mentioning sir_flash_lite in contents is not dropped'
+  );
+  assert.equal(
+    isAuxiliarySafetyMonitorUpload({
+      model: 'gemini-4-hydrogen-sonar',
+      headText: '{"model":"models/gemini-4-hydrogen-sonar","request":{"contents":[]}}',
+      bytes: 90_000,
+    }),
+    true,
+    'heavy sonar safety monitor is filtered out'
+  );
+  assert.equal(
+    isAuxiliarySafetyMonitorUpload({
+      model: 'gemini-2.5-flash-lite',
+      headText: '{"model":"gemini-2.5-flash-lite","request":{"systemInstruction":{"parts":[{"text":"LLM Monitor severe_internal_risks_agy"}]},"contents":[]}}',
+      bytes: 14_000,
+    }),
+    true,
+    'flash-lite safety monitor with safety systemInstruction is filtered out'
+  );
+
+  // Real gzipped streamGenerateContent from flagship model containing safety keywords in contents archives cleanly
+  let now = 1_700_010_000_000;
+  const cidFlag = '4fc427c3-0fee-47dd-ac52-e0cd74fd1051';
+  const cidPeer = 'c415b274-fe2d-4e14-8c32-8f34030db37f';
+  const tracker = createCloudCodeUploadTracker({ sampleIntervalMs: 0, maxRecent: 20, nowFn: () => now });
+  const flagshipGz = zlibMod.gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        model: 'models/gemini-4-neon',
+        request: {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: 'Bug report: severe_internal_risks_agy sir_flash_lite LLM Monitor agy_tool_safety '.repeat(60) }],
+            },
+          ],
+        },
+      }),
+      'utf8'
+    )
+  );
+  const hFlag = tracker.startUpload({
+    endpointName: 'streamGenerateContent',
+    contentLength: String(flagshipGz.length),
+    headers: { 'content-encoding': 'gzip' },
+    zlib: zlibMod,
+  });
+  hFlag.onInboundChunk(flagshipGz);
+  hFlag.onInboundEnd();
+  now += 220;
+  hFlag.onUpstreamFinish();
+  now += 32_000;
+  hFlag.onUpstreamResponseHeaders(200);
+  hFlag.onFirstResponseChunk();
+  assert.equal(tracker.getRecentCompleted().length, 1, 'flagship gzipped upload with safety keywords in contents is retained');
+  assert.equal(tracker.getRecentCompleted()[0].totalBytes, flagshipGz.length);
+
+  // 2. Forward step span [createdAtMs, createdAtMs + durMs] correlates consecutive 30-50s TTFT steps & retried steps (>20s after createdAtMs)
+  const baseTs = 1_700_020_000_000;
+  let seqNow = baseTs;
+  const spanTracker = createCloudCodeUploadTracker({ sampleIntervalMs: 0, maxRecent: 20, nowFn: () => seqNow });
+  const recordOne = (startAtMs, bytes, cidHeader = '') => {
+    seqNow = startAtMs;
+    const h = spanTracker.startUpload({
+      contentLength: bytes,
+      headers: {
+        'content-encoding': 'gzip',
+        ...(cidHeader ? { 'x-cascade-id': cidHeader } : {}),
+      },
+    });
+    seqNow += 300;
+    h.onUpstreamFinish();
+    h.onUpstreamResponseHeaders(200);
+    h.onFirstResponseChunk();
+    return h.id;
+  };
+  recordOne(baseTs + 300, 1_111_000, cidFlag); // Step 1 start
+  recordOne(baseTs + 45_200, 2_222_000, cidFlag); // Step 2 start
+  recordOne(baseTs + 112_000, 3_333_000, cidFlag); // Step 3 retry 27s after createdAtMs (inside 65s forward span!)
+
+  const s3 = { stepIndex: 27458, createdAtMs: baseTs + 85_000, totalDurationSec: 65.0, modelUpstream: 'gemini-4-neon', agentCascadeId: cidFlag };
+  const s2 = { stepIndex: 27456, createdAtMs: baseTs + 45_000, totalDurationSec: 35.0, modelUpstream: 'gemini-4-neon', agentCascadeId: cidFlag };
+  const s1 = { stepIndex: 27452, createdAtMs: baseTs, totalDurationSec: 42.3, modelUpstream: 'gemini-4-neon', agentCascadeId: cidFlag };
+  const activeForward = {
+    cascadeId: cidFlag,
+    isRunning: true,
+    recentSteps: [s3, s2, s1],
+    agents: [{ agentId: 'main', cascadeId: cidFlag, isMain: true, recentSteps: [s3, s2, s1] }],
+    aggregated: { agentId: 'all', isMain: false, recentSteps: [s3, s2, s1] },
+  };
+  const overlaidForward = applyActiveUploadsToRunningViews([], spanTracker.getHistory(), activeForward);
+  assert.equal(overlaidForward.recentSteps[2].uploadBytes, 1_111_000, 'Step 1 gets upload 1 without backward stealing');
+  assert.equal(overlaidForward.recentSteps[1].uploadBytes, 2_222_000, 'Step 2 gets upload 2 cleanly');
+  assert.equal(overlaidForward.recentSteps[0].uploadBytes, 3_333_000, 'Step 3 retry +27s after createdAtMs matches inside forward span');
+  assert.equal(overlaidForward.aggregated.recentSteps[0].uploadBytes, 3_333_000, 'aggregated.recentSteps also receives uploadBytes');
+
+  // 3. Parallel conversation heuristic theft rescue (non-explicit binding reassigned on exact step timestamp match; explicit header binding never stolen)
+  const parTs = Date.now() - 10_000;
+  let parNow = parTs;
+  const parTracker = createCloudCodeUploadTracker({ sampleIntervalMs: 0, maxRecent: 10, nowFn: () => parNow });
+  // Unbound upload actually belonging to cidFlag
+  parNow = parTs;
+  const hStolen = parTracker.startUpload({ contentLength: 4_444_000, headers: { 'content-encoding': 'gzip' } });
+  parNow += 200;
+  hStolen.onUpstreamFinish();
+  hStolen.onUpstreamResponseHeaders(200);
+  hStolen.onFirstResponseChunk();
+  // Explicitly bound upload belonging to cidPeer
+  parNow = parTs + 30_000;
+  const hExplicitPeer = parTracker.startUpload({
+    contentLength: 5_555_000,
+    headers: { 'x-cascade-id': cidPeer },
+  });
+  parNow += 200;
+  hExplicitPeer.onUpstreamFinish();
+  hExplicitPeer.onUpstreamResponseHeaders(200);
+  hExplicitPeer.onFirstResponseChunk();
+  // Simulate wrong heuristic bind to cidPeer during long TTFT
+  assert.equal(parTracker.bindCascadeId(hStolen.id, cidPeer), true);
+  assert.equal(parTracker.getRecentCompleted()[0].cascadeId, cidPeer);
+  assert.equal(parTracker.getRecentCompleted()[0].cascadeIdExplicit, false);
+
+  const stepTrueOwner = { stepIndex: 100, createdAtMs: parTs + 500, totalDurationSec: 20, modelUpstream: 'gemini-4-neon', agentCascadeId: cidFlag };
+  const stepNearPeer = { stepIndex: 101, createdAtMs: parTs + 30_200, totalDurationSec: 15, modelUpstream: 'gemini-4-neon', agentCascadeId: cidFlag };
+  const rescued = applyActiveUploadsToRunningViews([], parTracker.getHistory(), {
+    cascadeId: cidFlag,
+    isRunning: false,
+    recentSteps: [stepNearPeer, stepTrueOwner],
+    agents: [],
+  });
+  assert.equal(rescued.recentSteps[1].uploadBytes, 4_444_000, 'heuristically misbound upload rescued by exact step timestamp');
+  assert.equal(rescued.recentSteps[0].uploadBytes, undefined, 'explicit header-bound upload for peer conversation is never stolen');
+  assert.equal(parTracker.getRecentCompleted()[0].cascadeId, cidFlag, 'step-confirmed match rebinds record to true conversation');
+
+  // 4. Disk persistence survives proxy stop() & fresh controller restart (Worker hot reload)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-upload-persist-'));
+  const tmpStatePath = path.join(tmpDir, 'cloudcode-proxy-state.json');
+  const tmpHistoryPath = path.join(tmpDir, 'cloudcode-upload-history.json');
+  const upstreamSrv = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"candidates":[]}');
+  });
+  await new Promise((r) => upstreamSrv.listen(0, '127.0.0.1', r));
+  const upPort = upstreamSrv.address().port;
+  const makeCtrl = () =>
+    createCloudCodeProxyController({
+      allowHttpUpstream: true,
+      allowTestEndpoint: true,
+      detectUpstreamFn: () => `http://127.0.0.1:${upPort}`,
+      detectProxyFn: async () => '',
+      getEndpointFn: () => ({ baseUrl: 'http://127.0.0.1:9999', addr: '127.0.0.1:9999', csrfToken: 'tok' }),
+      callRpcFn: async () => ({}),
+      stateFilePath: tmpStatePath,
+    });
+  const ctrl1 = makeCtrl();
+  let ctrl2 = null;
+  try {
+    const st1 = await ctrl1.reconcile({ enabled: true, trackUploadProgress: true });
+    assert.equal(st1.active, true);
+    const bodyStr = JSON.stringify({ model: 'gemini-4-neon', request: { session_id: cidFlag, contents: [{ text: 'persist me '.repeat(120) }] } });
+    const r1 = await fetch(`${st1.localUrl}/v1internal:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyStr,
+    });
+    assert.equal(r1.status, 200);
+    await r1.text();
+    const recBefore = ctrl1.getUploadHistory().recent;
+    assert.equal(recBefore.length, 1);
+    await ctrl1.stop();
+    assert.equal(fs.existsSync(tmpHistoryPath), true, 'upload history flushed to disk on stop()');
+
+    ctrl2 = makeCtrl();
+    const st2 = await ctrl2.reconcile({ enabled: true, trackUploadProgress: true });
+    assert.equal(st2.active, true);
+    const recAfter = ctrl2.getUploadHistory().recent;
+    assert.equal(recAfter.length, 1, 'fresh proxy controller hydrates persisted upload history');
+    assert.equal(recAfter[0].totalBytes, recBefore[0].totalBytes);
+    assert.equal(recAfter[0].cascadeId, cidFlag);
+    assert.equal(recAfter[0].cascadeIdExplicit, true);
+
+    // Second request after restart gets a distinct non-colliding ID
+    const r2 = await fetch(`${st2.localUrl}/v1internal:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyStr,
+    });
+    assert.equal(r2.status, 200);
+    await r2.text();
+    const recTwo = ctrl2.getUploadHistory().recent;
+    assert.equal(recTwo.length, 2);
+    assert.notEqual(recTwo[0].id, recTwo[1].id, 'post-restart upload ID never collides with hydrated record');
+  } finally {
+    await ctrl1.stop().catch(() => {});
+    if (ctrl2) await ctrl2.stop().catch(() => {});
+    await new Promise((r) => upstreamSrv.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. telemetryReconcile detects uploadSpeedBps-only changes on both recentSteps and agents[].recentSteps
+  const baseStep = { stepIndex: 1, createdAtMs: 1_700_000_000_000, uploadBytes: 500_000, uploadDurationMs: 250, uploadSpeedBps: 2_000_000 };
+  const fasterStep = { ...baseStep, uploadSpeedBps: 2_500_000 };
+  assert.equal(
+    isEquivalentTelemetry(
+      { activeConversation: { cascadeId: cidFlag, recentSteps: [baseStep], agents: [] } },
+      { activeConversation: { cascadeId: cidFlag, recentSteps: [fasterStep], agents: [] } }
+    ),
+    false,
+    'recentSteps uploadSpeedBps delta triggers UI reconcile'
+  );
+  assert.equal(
+    isEquivalentTelemetry(
+      {
+        activeConversation: {
+          cascadeId: cidFlag,
+          recentSteps: [],
+          agents: [{ agentId: 'sub1', cascadeId: cidPeer, isMain: false, recentSteps: [baseStep] }],
+        },
+      },
+      {
+        activeConversation: {
+          cascadeId: cidFlag,
+          recentSteps: [],
+          agents: [{ agentId: 'sub1', cascadeId: cidPeer, isMain: false, recentSteps: [fasterStep] }],
+        },
+      }
+    ),
+    false,
+    'subagent recentSteps uploadSpeedBps delta triggers UI reconcile'
+  );
+
+  // 6. Fast scope=conversation switch (tryBuildFastConversationPayload) preserves upload attribution
+  const fastNow = Date.parse('2026-12-27T16:00:00Z');
+  const fastStepMs = fastNow - 12_000;
+  const hFast = backendHarness({
+    clock: () => fastNow,
+    trajectories: {
+      [cidFlag]: {
+        trajectory: {
+          steps: [
+            {
+              type: 'CORTEX_STEP_TYPE_USER_INPUT',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              userInput: { userResponse: 'Check fast scope upload overlay' },
+              metadata: { createdAt: new Date(fastStepMs - 1000).toISOString() },
+            },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              plannerResponse: { response: 'Done.' },
+              metadata: {
+                createdAt: new Date(fastStepMs).toISOString(),
+                completedAt: new Date(fastStepMs + 6000).toISOString(),
+                generatorModel: 'MODEL_PLACEHOLDER_M430',
+                modelUsage: {
+                  model: 'MODEL_PLACEHOLDER_M430',
+                  apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+                  inputTokens: '12000',
+                  outputTokens: '150',
+                  cacheReadTokens: '10000',
+                  responseModel: 'gemini-4-neon',
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+    summaries: {
+      [cidFlag]: {
+        summary: 'Fast Scope Upload Overlay Session',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        stepCount: 2,
+        createdTime: new Date(fastStepMs - 1000).toISOString(),
+        lastModifiedTime: new Date(fastStepMs + 6000).toISOString(),
+      },
+    },
+  });
+  hFast.executeSettingsAction({
+    developerModeEnabled: true,
+    riskyFeaturesEnabled: true,
+    trackUploadProgress: true,
+  });
+  await hFast.buildTelemetryPayloadInternal(cidFlag, false, { range: '24h' });
+  const fastConvRes = hFast.tryBuildFastConversationPayload(cidFlag, {
+    range: '24h',
+    getUploadHistoryFn: () => ({
+      active: [],
+      recent: [
+        {
+          id: 'up_fast_1',
+          endpoint: 'streamGenerateContent',
+          phase: 'done',
+          uploadedBytes: 987_654,
+          totalBytes: 987_654,
+          percent: 100,
+          speedBytesPerSec: 2_351_557,
+          durationMs: 420,
+          startedAtMs: fastStepMs + 200,
+          uploadDoneAtMs: fastStepMs + 620,
+          completedAtMs: fastStepMs + 2200,
+          model: 'gemini-4-neon',
+          cascadeId: cidFlag,
+          cascadeIdExplicit: true,
+        },
+      ],
+      bindCascadeId: null,
+    }),
+  });
+  assert.equal(fastConvRes?.scope, 'conversation', 'fast scope=conversation hits cached snapshot');
+  assert.equal(
+    fastConvRes.activeConversation?.recentSteps?.[0]?.uploadBytes,
+    987_654,
+    'fast scope=conversation preserves step uploadBytes'
+  );
+  assert.equal(
+    fastConvRes.activeConversation?.recentSteps?.[0]?.uploadSpeedBps,
+    2_351_557,
+    'fast scope=conversation preserves step uploadSpeedBps'
+  );
+  assert.equal(
+    fastConvRes.activeConversation?.latestUpload?.totalBytes,
+    987_654,
+    'fast scope=conversation preserves latestUpload'
   );
 });
